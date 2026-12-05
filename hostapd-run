@@ -148,7 +148,7 @@ fi
 
 psk=$(get_password)
 [ -n "$psk" ] || psk=$(cat /data/venus/wpa-psk 2>/dev/null)
-[ -n "$psk" ] || retry "no access point password set, set one in Settings / Wi-Fi"
+[ -n "$psk" ] || retry "no access point password set, set one in Settings / Integrations / UI Plugins / RpiHotspot"
 
 uid=$(cat /data/venus/unique-id 2>/dev/null)
 [ -n "$uid" ] || retry "no unique id yet"

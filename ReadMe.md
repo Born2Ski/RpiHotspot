@@ -1,14 +1,14 @@
 # RpiHotspot
 
 Adds the Wi-Fi access point of the GX devices to Venus OS on a Raspberry Pi,
-using the Pi's built-in wifi. Like on a GX device it is switched on / off and
-given a password in the GUI (Settings / Connectivity / Wi-Fi), clients get an
-address in 172.24.24.0/24 and the device is reachable at 172.24.24.1 /
-venus.local.
+using the Pi's built-in wifi. Like on a GX device it is switched on / off in
+the GUI (Settings / Connectivity / Wi-Fi), clients get an address in
+172.24.24.0/24 and the device is reachable at 172.24.24.1 / venus.local.
 
 With gui-v2, the RpiHotspot page (Settings / Integrations / UI Plugins /
 RpiHotspot) adds:
 
+- the access point password
 - the status of the access point and the devices connected to it
 - fixed IP addresses for chosen devices
 - the network name and channel
@@ -23,10 +23,14 @@ reinstalls the package after a Venus OS firmware update.
 Copy this directory to `/data/RpiHotspot` on the Pi and run
 `/data/RpiHotspot/setup`, or add the package in PackageManager.
 
-Then set an Access Point password (8 to 63 characters) in Settings /
-Connectivity / Wi-Fi. The Pi has no factory wifi password, so the access point
-doesn't start before that. The network is called `venus-<unique id>`, unless
-another name is set on the RpiHotspot page.
+Then set an access point password (8 to 63 characters): with gui-v2 on the
+RpiHotspot page, with gui-v1 in Settings / Wi-Fi. The Pi has no factory wifi
+password, so the access point doesn't start before that. Note that the
+password field of gui-v2 v1.3.22 (Venus OS v3.85) in Settings / Connectivity /
+Wi-Fi doesn't save the password.
+
+The network is called `venus-<unique id>`, unless another name is set on the
+RpiHotspot page.
 
 Logs: `/var/log/hostapd/current` (access point) and
 `/var/log/RpiHotspot/current` (RpiHotspot service)
@@ -35,6 +39,8 @@ Logs: `/var/log/hostapd/current` (access point) and
 
 - **Access point**: switches it on / off, same as in Settings / Connectivity /
   Wi-Fi.
+- **Password**: the access point password, 8 to 63 characters
+  (`/Settings/Services/AccessPointPassword`, like on the GX devices).
 - **Connected devices**: name, IP address and MAC address of each device.
   Select one to give it a fixed IP address.
 - **Fixed IP addresses**: the device with that MAC address always gets the

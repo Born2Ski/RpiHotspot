@@ -40,8 +40,8 @@ templateChanged=false
 if [ $scriptAction == 'NONE' ]; then
 	echo
 	echo "This package adds a Wi-Fi access point using the built-in wifi."
-	echo "Enable it and set its password in the GUI: Settings / Connectivity / Wi-Fi."
-	echo "More settings in gui-v2: Settings / Integrations / UI Plugins / RpiHotspot."
+	echo "Enable it and set its password in gui-v2: Settings / Integrations / UI Plugins /"
+	echo "RpiHotspot, or in gui-v1: Settings / Wi-Fi."
 	standardActionPrompt
 fi
 

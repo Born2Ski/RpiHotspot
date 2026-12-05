@@ -1,3 +1,8 @@
+v1.3:
+	access point password field on the RpiHotspot page: the password field of
+	gui-v2 v1.3.22 (Settings / Connectivity / Wi-Fi) doesn't save the password
+	status "Waiting for a password"
+
 v1.2:
 	RpiHotspot page in gui-v2 (Settings / Integrations / UI Plugins):
 	status, connected devices, fixed IP addresses, network name, channel

@@ -4,6 +4,11 @@
 **
 ** The status comes from the RpiHotspot service (com.victronenergy.rpihotspot),
 ** the settings are in com.victronenergy.settings /Settings/RpiHotspot.
+**
+** The access point password is /Settings/Services/AccessPointPassword, like on
+** the GX devices. It is set here, since the password field of gui-v2 v1.3.22
+** (Settings / Connectivity / Wi-Fi) doesn't save it. venus-platform restarts
+** the access point when it changes.
 */
 
 import QtQuick
@@ -14,9 +19,15 @@ Page {
 
 	readonly property string settingsUid: Global.systemSettings.serviceUid + "/Settings/RpiHotspot"
 	readonly property string serviceUid: BackendConnection.serviceUidForType("rpihotspot")
+	readonly property bool passwordValid: validPassword(apPassword.value || "")
 	readonly property int fixedCount: fixedAddresses.value
 			? fixedAddresses.value.split(";").filter(entry => entry.trim().length > 0).length
 			: 0
+
+	// WPA2 passphrase: 8 to 63 characters, as checked by hostapd-run
+	function validPassword(text) {
+		return text.length >= 8 && text.length <= 63
+	}
 
 	// number of bytes of a string in UTF-8: a network name can have at most 32
 	function utf8Length(text) {
@@ -40,6 +51,10 @@ Page {
 	VeQuickItem {
 		id: accessPoint
 		uid: Global.venusPlatform.serviceUid + "/Services/AccessPoint/Enabled"
+	}
+	VeQuickItem {
+		id: apPassword
+		uid: Global.systemSettings.serviceUid + "/Settings/Services/AccessPointPassword"
 	}
 	VeQuickItem {
 		id: apState
@@ -76,7 +91,6 @@ Page {
 		model: VisibleItemModel {
 			ListSwitch {
 				text: "Access point"
-				caption: "The password is set in Settings / Connectivity / Wi-Fi."
 				checked: accessPoint.value === 1
 				preferredVisible: accessPoint.valid
 				writeAccessLevel: VenusOS.User_AccessType_User
@@ -89,6 +103,22 @@ Page {
 				}
 			}
 
+			ListTextField {
+				text: "Password"
+				caption: "8 to 63 characters. Devices need it to connect to the access point."
+				dataItem.uid: apPassword.uid
+				placeholderText: "Enter password"
+				maximumLength: 63
+				writeAccessLevel: VenusOS.User_AccessType_User
+				validateInput: function() {
+					if (!root.validPassword(secondaryText)) {
+						return Utils.validationResult(VenusOS.InputValidation_Result_Error,
+							"The password must have 8 to 63 characters.")
+					}
+					return Utils.validationResult(VenusOS.InputValidation_Result_OK, "Password saved")
+				}
+			}
+
 			ListText {
 				text: "Status"
 				secondaryText: {
@@ -96,6 +126,8 @@ Page {
 						return "RpiHotspot service not running"
 					} else if (accessPoint.value !== 1) {
 						return "Off"
+					} else if (apState.value !== 1 && !root.passwordValid) {
+						return "Waiting for a password"
 					} else if (apState.value !== 1) {
 						return "Starting"
 					}

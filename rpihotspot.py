@@ -30,7 +30,7 @@ for path in ('/opt/victronenergy/dbus-systemcalc-py/ext/velib_python',
 from vedbus import VeDbusService  # noqa: E402
 from settingsdevice import SettingsDevice  # noqa: E402
 
-VERSION = '1.2'
+VERSION = '1.3'
 
 AP = 'ap0'
 NET = '172.24.24.'
