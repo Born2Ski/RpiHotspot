@@ -14,18 +14,46 @@
 #  - can only use one channel at a time: the access point follows the channel
 #    of the wifi client connection, if there is one
 #  - doesn't run dnsmasq for ap0: this script runs it
+#
+# The settings of the RpiHotspot page in the GUI (/Settings/RpiHotspot) are read
+# when it starts. The RpiHotspot service (rpihotspot.py) restarts it when the
+# network name, the channel or internet sharing changes, and keeps the fixed
+# addresses file of dnsmasq up to date.
 
 pkg=/data/RpiHotspot
 ap=ap0
 ap_addr=172.24.24.1/24
+ap_net=172.24.24.0/24
 conf=/run/hostapd.conf
-# fixed addresses for chosen clients (DHCP reservations), in the SetupHelper
-# options directory so that package and firmware updates keep them
-fixed=/data/setupOptions/RpiHotspot/fixedAddresses
+# fixed addresses for chosen clients (DHCP reservations), written by rpihotspot.py
+fixed_hosts=/run/rpihotspot/fixed-hosts
+# ip_forward before internet sharing switched it on
+forward_saved=/run/rpihotspot/ip_forward
 
 hostapd_pid=
 dnsmasq_pid=
 sleep_pid=
+
+# internet sharing: forward and NAT the traffic of the access point clients
+masquerade="POSTROUTING -s $ap_net ! -o $ap -j MASQUERADE"
+# only replies are forwarded to the clients, no new connections from outside
+forward="FORWARD -o $ap -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP"
+
+nat_on() {
+	[ -e $forward_saved ] || cat /proc/sys/net/ipv4/ip_forward >$forward_saved
+	iptables -w 30 -C $forward 2>/dev/null || iptables -w 30 -A $forward
+	iptables -w 30 -t nat -C $masquerade 2>/dev/null || iptables -w 30 -t nat -A $masquerade
+	echo 1 >/proc/sys/net/ipv4/ip_forward
+}
+
+nat_off() {
+	while iptables -w 30 -t nat -D $masquerade 2>/dev/null; do :; done
+	while iptables -w 30 -D $forward 2>/dev/null; do :; done
+	if [ -e $forward_saved ]; then
+		cat $forward_saved >/proc/sys/net/ipv4/ip_forward
+		rm -f $forward_saved
+	fi
+}
 
 cleanup() {
 	trap - EXIT
@@ -33,6 +61,7 @@ cleanup() {
 		kill $pid 2>/dev/null
 	done
 	wait 2>/dev/null
+	nat_off
 	if [ -e /sys/class/net/$ap ]; then
 		ip addr flush dev $ap
 		ip link set $ap down
@@ -90,6 +119,17 @@ get_password() {
 		awk '{ if (gsub(/^\s+variant\s+string\s+"|"$/, "", $0) == 2 && length($0) >= 8 && length($0) <= 63) print$0 }'
 }
 
+# value of a setting of the RpiHotspot page, empty if it doesn't exist
+get_setting() {
+	dbus-send --system --print-reply --dest=com.victronenergy.settings "/Settings/RpiHotspot/$1" com.victronenergy.BusItem.GetValue 2>/dev/null |
+		awk '/^[ \t]*variant/ {
+			sub(/^[ \t]*variant[ \t]+[a-z0-9]+[ \t]+/, "")
+			if ($0 ~ /^".*"$/) $0 = substr($0, 2, length($0) - 2)
+			print
+			exit
+		}'
+}
+
 sta=$(find_sta) || retry "no built-in wifi (brcmfmac) found"
 
 if ! [ -e /sys/class/net/$ap ]; then
@@ -119,8 +159,26 @@ else
 	ssid="venus-$uid"
 fi
 
+# network name set in the GUI: 1 to 32 bytes
+name=$(get_setting Ssid)
+if [ -n "$name" ]; then
+	if [ $(( $(printf '%s' "$name" | wc -c) )) -le 32 ]; then
+		ssid=$name
+	else
+		echo "WARNING: network name \"$name\" is longer than 32 bytes, using $ssid"
+	fi
+fi
+
+# the wifi client connection decides the channel, else the channel set in the
+# GUI (0: automatic) or 1
 channel=$(sta_channel)
-[ -n "$channel" ] || channel=1
+if [ -z "$channel" ]; then
+	channel=$(get_setting Channel)
+	case "$channel" in
+		[1-9]|1[0-3]) ;;
+		*) channel=1 ;;
+	esac
+fi
 if [ "$channel" -gt 14 ]; then
 	hw_mode=a
 else
@@ -142,13 +200,23 @@ ip addr flush dev $ap
 ip addr add $ap_addr dev $ap || retry "could not set the address of $ap"
 ip link set $ap up
 
-fixed_opt=
-if [ -f "$fixed" ]; then
-	fixed_opt="--dhcp-hostsfile=$fixed"
-	echo "fixed addresses: $(grep -cvE '^[[:space:]]*(#|$)' "$fixed")"
+# created by rpihotspot.py, which makes dnsmasq read it again when it changes
+mkdir -p ${fixed_hosts%/*}
+[ -e $fixed_hosts ] || : >$fixed_hosts
+echo "fixed addresses: $(grep -c . $fixed_hosts)"
+
+# With internet sharing, DNS requests of the clients are forwarded to the
+# dnsmasq of Venus OS on 127.0.0.1, which uses the DNS servers of the uplink.
+dns_opt=
+if [ "$(get_setting InternetSharing)" = 1 ]; then
+	echo "internet sharing on"
+	nat_on
+	dns_opt=--server=127.0.0.1
+else
+	nat_off
 fi
 
-dnsmasq -k -C $pkg/dnsmasq.ap.conf -x /run/dnsmasq.ap.pid $fixed_opt &
+dnsmasq -k -C $pkg/dnsmasq.ap.conf -x /run/dnsmasq.ap.pid --dhcp-hostsfile=$fixed_hosts $dns_opt &
 dnsmasq_pid=$!
 
 echo "starting access point $ssid on channel $channel"

@@ -1,1 +1,3 @@
 .DS_Store
+gui-v2-source/.build/
+__pycache__/

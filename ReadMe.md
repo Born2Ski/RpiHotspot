@@ -2,11 +2,71 @@
 
 Adds the Wi-Fi access point of the GX devices to Venus OS on a Raspberry Pi,
 using the Pi's built-in wifi. Like on a GX device it is switched on / off and
-given a password in the GUI (Settings / Wi-Fi), clients get an address in
-172.24.24.0/24 and the device is reachable at 172.24.24.1 / venus.local.
+given a password in the GUI (Settings / Connectivity / Wi-Fi), clients get an
+address in 172.24.24.0/24 and the device is reachable at 172.24.24.1 /
+venus.local.
+
+With gui-v2, the RpiHotspot page (Settings / Integrations / UI Plugins /
+RpiHotspot) adds:
+
+- the status of the access point and the devices connected to it
+- fixed IP addresses for chosen devices
+- the network name and channel
+- internet sharing: devices on the access point get internet access through
+  the Pi's own connection (ethernet or wifi)
 
 Requires [SetupHelper](https://github.com/kwindrem/SetupHelper), which also
 reinstalls the package after a Venus OS firmware update.
+
+## Install
+
+Copy this directory to `/data/RpiHotspot` on the Pi and run
+`/data/RpiHotspot/setup`, or add the package in PackageManager.
+
+Then set an Access Point password (8 to 63 characters) in Settings /
+Connectivity / Wi-Fi. The Pi has no factory wifi password, so the access point
+doesn't start before that. The network is called `venus-<unique id>`, unless
+another name is set on the RpiHotspot page.
+
+Logs: `/var/log/hostapd/current` (access point) and
+`/var/log/RpiHotspot/current` (RpiHotspot service)
+
+## The RpiHotspot page
+
+- **Access point**: switches it on / off, same as in Settings / Connectivity /
+  Wi-Fi.
+- **Connected devices**: name, IP address and MAC address of each device.
+  Select one to give it a fixed IP address.
+- **Fixed IP addresses**: the device with that MAC address always gets the
+  same IP address. Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 -
+  172.24.24.254: 172.24.24.10 - 172.24.24.200 are given to the other devices.
+  The device stays on DHCP (automatic) and gets the new address the next time
+  it connects. Select an address to remove it.
+- **Network name**: empty for the default `venus-<unique id>`, at most 32
+  bytes.
+- **Channel**: Automatic is channel 1. When the Pi is also connected to a wifi
+  network, the access point always uses the channel of that network.
+- **Share internet**: the clients get internet access through the Pi's
+  default route. DNS requests are forwarded to the DNS servers of the Pi.
+  Connections from outside to the clients are blocked.
+
+Changing the network name, channel or internet sharing restarts the access
+point, so the devices on it reconnect.
+
+Phones often use a private (random) MAC address per network. That address
+normally stays the same for this network, so a fixed IP address works, unless
+the phone is set to change it regularly. A new network name gives the phone a
+new private address.
+
+A device that only supports a static address can also be set up by hand, with
+an address from the ranges above, netmask 255.255.255.0 and gateway / DNS
+172.24.24.1.
+
+The settings are in `com.victronenergy.settings`, `/Settings/RpiHotspot/...`.
+Without gui-v2 they can be changed with `dbus-spy` or `dbus`, e.g.:
+
+    dbus -y com.victronenergy.settings /Settings/RpiHotspot/FixedAddresses SetValue \
+        '24:6f:28:12:34:56,172.24.24.201,afterburner;aa:bb:cc:dd:ee:ff,172.24.24.202'
 
 ## How it works
 
@@ -18,48 +78,32 @@ the setup script installs:
 - `/opt/victronenergy/service-templates/conf/hostapd.conf`
 - `/opt/victronenergy/service-templates/hostapd/` (`run` starts `hostapd-run`
   from this package)
+- the settings in `DbusSettingsList`
+- the RpiHotspot service (`services/RpiHotspot`, runs `rpihotspot.py`)
+- the gui-v2 UI plugin: `/data/apps/available/RpiHotspot/gui-v2/RpiHotspot.json`
+  and the link `/data/apps/enabled/RpiHotspot`
 
-and the `Settings/Services/AccessPointPassword` setting, and restarts
-venus-platform.
+and restarts venus-platform.
 
 `hostapd-run` adds the virtual interface `ap0` to the built-in wifi (brcmfmac),
 runs dnsmasq for DHCP on it and starts hostapd (from the Venus OS v3.85
-`cortexa7hf-neon-vfpv4` feed, see `bin/`).
+`cortexa7hf-neon-vfpv4` feed, see `bin/`). It reads the network name, channel
+and internet sharing settings when it starts. Internet sharing adds a NAT
+(masquerade) rule and switches on IP forwarding while the access point runs.
 
-## Install
+`rpihotspot.py` publishes the status and the connected devices on D-Bus
+(`com.victronenergy.rpihotspot`), writes the fixed addresses to
+`/run/rpihotspot/fixed-hosts` for dnsmasq and restarts the access point when
+one of the other settings changes.
 
-Copy this directory to `/data/RpiHotspot` on the Pi and run
-`/data/RpiHotspot/setup`, or add the package in PackageManager.
+## Building the gui-v2 plugin
 
-Then set an Access Point password (8 to 63 characters) in Settings / Wi-Fi. The
-Pi has no factory wifi password, so the access point doesn't start before that.
-The network is called `venus-<unique id>`.
+The QML pages are in `gui-v2-source/RpiHotspot`. `gui-v2/RpiHotspot.json` is
+built from them with the gui-v2 plugin compiler of Victron Energy
+(`gui-v2-plugin-compiler.py`, in the gui-v2 repository and package) and the
+Qt 6 tools `rcc`, `lupdate` and `lrelease`:
 
-Logs: `/var/log/hostapd/current`
-
-## Fixed IP addresses
-
-A client can always get the same address from the access point. Add it to
-`/data/setupOptions/RpiHotspot/fixedAddresses`, one line per client:
-
-    24:6f:28:12:34:56,172.24.24.201,afterburner
-
-- MAC address, IP address and an optional name.
-- Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 - 172.24.24.254. The
-  addresses 172.24.24.10 - 172.24.24.200 are given to the other clients.
-- The client stays on DHCP (automatic). The MAC addresses of the connected
-  clients are in `/run/dnsmasq.leases`.
-- Phones often use a private (random) MAC address per network. Turn that off
-  for this network, or use the address the phone shows for it.
-- Apply changes with `svc -t /service/hostapd`, which restarts the access
-  point.
-
-The file is created on install with these notes as comments. Package and
-firmware updates don't change it.
-
-A device that only supports a static address can also be set up by hand, with
-an address from the ranges above, netmask 255.255.255.0 and gateway / DNS
-172.24.24.1.
+    gui-v2-source/build.sh /path/to/gui-v2-plugin-compiler.py
 
 ## Limitations
 
@@ -67,8 +111,8 @@ an address from the ranges above, netmask 255.255.255.0 and gateway / DNS
   (`raspberrypi4`) images only. The Pi 5 image is 64 bit and would need another
   hostapd binary.
 - Venus OS v3.85 or later (the bundled hostapd is linked against its libraries).
-- The built-in wifi can only use one channel at a time. When the Pi is also
-  connected to a wifi network, the access point uses the channel of that
-  network and is restarted when that channel changes. With ethernet only, it
-  uses channel 1.
-- Like on a GX device, the access point gives local access only, no internet.
+- The built-in wifi can only use one channel at a time, see Channel above. The
+  access point is restarted when the channel of the wifi connection changes.
+- The RpiHotspot page needs gui-v2 (v1.3.22 or later) and is shown on the Pi's
+  own display. gui-v2 UI plugins are still marked experimental by Victron
+  Energy, and Remote Console in a browser may not show the page.

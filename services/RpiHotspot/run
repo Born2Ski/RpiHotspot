@@ -1,0 +1,4 @@
+#!/bin/sh
+# status and settings of the access point for the GUI, see rpihotspot.py
+exec 2>&1
+exec python3 /data/RpiHotspot/rpihotspot.py

@@ -18,13 +18,16 @@
 # also deletes /opt/victronenergy/service/hostapd.
 
 #
-# Fixed IP addresses for chosen clients go in $setupOptionsDir/fixedAddresses
-# (/data/setupOptions/RpiHotspot), which hostapd-run passes to dnsmasq. It is
-# created from the example in this package and never overwritten.
+# The RpiHotspot page of gui-v2 (Settings / Integrations / UI Plugins) is a
+# gui-v2 UI plugin: gui-v2/RpiHotspot.json, installed in /data/apps. Its
+# settings are in /Settings/RpiHotspot, the RpiHotspot service (rpihotspot.py)
+# publishes the status and connected devices and applies setting changes.
 
 templateDir="/opt/victronenergy/service-templates/hostapd"
 templateConf="/opt/victronenergy/service-templates/conf/hostapd.conf"
 svectl="/opt/victronenergy/venus-platform/svectl"
+appDir="/data/apps/available/RpiHotspot"
+appLink="/data/apps/enabled/RpiHotspot"
 
 #### following line incorporates helper resources into this script
 source "/data/SetupHelper/HelperResources/IncludeHelpers"
@@ -37,7 +40,8 @@ templateChanged=false
 if [ $scriptAction == 'NONE' ]; then
 	echo
 	echo "This package adds a Wi-Fi access point using the built-in wifi."
-	echo "Enable it and set its password in the GUI: Settings / Wi-Fi."
+	echo "Enable it and set its password in the GUI: Settings / Connectivity / Wi-Fi."
+	echo "More settings in gui-v2: Settings / Integrations / UI Plugins / RpiHotspot."
 	standardActionPrompt
 fi
 
@@ -59,7 +63,7 @@ if [ $scriptAction == 'INSTALL' ]; then
 	if ! $installFailed; then
 		logMessage "installing the hostapd service template"
 		templateChanged=true
-		chmod 755 "$scriptDir/hostapd-run" "$scriptDir/bin/hostapd" "$scriptDir/bin/hostapd_cli"
+		chmod 755 "$scriptDir/hostapd-run" "$scriptDir/rpihotspot.py" "$scriptDir/bin/hostapd" "$scriptDir/bin/hostapd_cli"
 		if mkdir -p "$templateDir/log" \
 				&& cp "$scriptDir/template/run" "$templateDir/run" \
 				&& cp "$scriptDir/template/log/run" "$templateDir/log/run" \
@@ -68,11 +72,18 @@ if [ $scriptAction == 'INSTALL' ]; then
 				&& cp "$scriptDir/template/hostapd.conf" "$templateConf"; then
 			# the password setting is normally added by the hostapd package
 			addAllDbusSettings
-			if ! [ -e "$setupOptionsDir/fixedAddresses" ]; then
-				cp "$scriptDir/fixedAddresses" "$setupOptionsDir/fixedAddresses"
-			fi
 		else
 			setInstallFailed $EXIT_ERROR "could not install the hostapd service template"
+		fi
+	fi
+
+	# gui-v2 notices the plugin by itself, no restart needed
+	if ! $installFailed; then
+		logMessage "installing the gui-v2 plugin"
+		if ! mkdir -p "$appDir/gui-v2" "${appLink%/*}" \
+				|| ! cp "$scriptDir/gui-v2/RpiHotspot.json" "$appDir/gui-v2/RpiHotspot.json" \
+				|| ! ln -sfn "$appDir" "$appLink"; then
+			logMessage "WARNING: could not install the gui-v2 plugin"
 		fi
 	fi
 fi
@@ -86,6 +97,11 @@ if [ $scriptAction == 'UNINSTALL' ] || $installFailed; then
 		rm -rf "$templateDir"
 		templateChanged=true
 	fi
+	if [ -e "$appLink" ] || [ -e "$appDir" ]; then
+		logMessage "removing the gui-v2 plugin"
+		rm -f "$appLink"
+		rm -rf "$appDir"
+	fi
 fi
 
 # venus-platform only checks for the template when it starts
@@ -94,4 +110,5 @@ if $templateChanged && [ -e /service/venus-platform ]; then
 	svc -t /service/venus-platform
 fi
 
-endScript
+# installs services/RpiHotspot, an uninstall removes it again
+endScript 'INSTALL_SERVICES'

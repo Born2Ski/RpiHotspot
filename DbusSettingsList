@@ -1,1 +1,5 @@
 {"path":"/Settings/Services/AccessPointPassword", "default":""}
+{"path":"/Settings/RpiHotspot/FixedAddresses", "default":""}
+{"path":"/Settings/RpiHotspot/Ssid", "default":""}
+{"path":"/Settings/RpiHotspot/Channel", "default":0, "min":0, "max":13}
+{"path":"/Settings/RpiHotspot/InternetSharing", "default":0, "min":0, "max":1}

@@ -1,3 +1,11 @@
+v1.2:
+	RpiHotspot page in gui-v2 (Settings / Integrations / UI Plugins):
+	status, connected devices, fixed IP addresses, network name, channel
+	and internet sharing
+	RpiHotspot service: publishes the status and applies setting changes
+	fixed addresses are now in /Settings/RpiHotspot/FixedAddresses, the
+	v1.1 file /data/setupOptions/RpiHotspot/fixedAddresses is imported once
+
 v1.1:
 	fixed IP addresses for chosen clients (DHCP reservations) in
 	/data/setupOptions/RpiHotspot/fixedAddresses

@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+#
+# RpiHotspot service: status and settings of the access point for the
+# RpiHotspot page in the GUI (Settings / Integrations / UI Plugins)
+#
+# - publishes the access point status and the connected devices on D-Bus as
+#   com.victronenergy.rpihotspot
+# - writes the fixed addresses setting to the dnsmasq hosts file and makes the
+#   running dnsmasq read it again
+# - restarts the access point when its network name, channel or internet
+#   sharing setting changes (hostapd-run reads those settings when it starts)
+
+import json
+import logging
+import os
+import re
+import signal
+import subprocess
+import sys
+
+import dbus
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+for path in ('/opt/victronenergy/dbus-systemcalc-py/ext/velib_python',
+             '/data/SetupHelper/velib_python'):
+    if os.path.exists(os.path.join(path, 'vedbus.py')):
+        sys.path.insert(1, path)
+        break
+from vedbus import VeDbusService  # noqa: E402
+from settingsdevice import SettingsDevice  # noqa: E402
+
+VERSION = '1.2'
+
+AP = 'ap0'
+NET = '172.24.24.'
+HOSTAPD_SERVICE = '/service/hostapd'
+LEASES = '/run/dnsmasq.leases'
+DNSMASQ_PID = '/run/dnsmasq.ap.pid'
+HOSTS_FILE = '/run/rpihotspot/fixed-hosts'
+# fixed addresses file of v1.1, imported once
+OLD_FIXED_FILE = '/data/setupOptions/RpiHotspot/fixedAddresses'
+
+SETTINGS = {
+    'fixed': ['/Settings/RpiHotspot/FixedAddresses', '', 0, 0],
+    'ssid': ['/Settings/RpiHotspot/Ssid', '', 0, 0],
+    'channel': ['/Settings/RpiHotspot/Channel', 0, 0, 13],
+    'sharing': ['/Settings/RpiHotspot/InternetSharing', 0, 0, 1],
+}
+# settings that hostapd-run reads when it starts
+RESTART_SETTINGS = ('ssid', 'channel', 'sharing')
+
+MAC_RE = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
+NAME_RE = re.compile(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$', re.IGNORECASE)
+
+log = logging.getLogger('rpihotspot')
+
+
+def valid_ip(ip):
+    """172.24.24.2 - 172.24.24.254, without leading zeros"""
+    if not ip.startswith(NET):
+        return False
+    last = ip[len(NET):]
+    return last.isdigit() and str(int(last)) == last and 2 <= int(last) <= 254
+
+
+def parse_fixed(value):
+    """Parses the fixed addresses setting "mac,ip[,name];..." into a list of
+    (mac, ip, name), skipping invalid entries and duplicate MAC / IP addresses."""
+    entries = []
+    macs = set()
+    ips = set()
+    for item in (value or '').split(';'):
+        item = item.strip()
+        if not item:
+            continue
+        fields = [f.strip() for f in item.split(',')]
+        mac = fields[0].lower().replace('-', ':')
+        ip = fields[1] if len(fields) > 1 else ''
+        name = fields[2] if len(fields) > 2 else ''
+        if (len(fields) > 3 or not MAC_RE.match(mac) or not valid_ip(ip)
+                or (name and not NAME_RE.match(name))):
+            log.warning('ignoring invalid fixed address "%s"', item)
+            continue
+        if mac in macs or ip in ips:
+            log.warning('ignoring duplicate fixed address "%s"', item)
+            continue
+        macs.add(mac)
+        ips.add(ip)
+        entries.append((mac, ip, name))
+    return entries
+
+
+def run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning('%s failed: %s', cmd[0], e)
+        return ''
+
+
+def read_file(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
+def default_ssid():
+    """network name used by hostapd-run when none is set"""
+    uid = read_file('/data/venus/unique-id')
+    serial = read_file('/data/venus/serial-number')
+    if not uid:
+        return ''
+    return 'venus-%s-%s' % (serial, uid[-3:]) if serial else 'venus-' + uid
+
+
+def ap_info():
+    """(network name, channel) of the running access point, ('', 0) if it isn't running"""
+    ssid = ''
+    channel = 0
+    for line in run(['iw', 'dev', AP, 'info']).splitlines():
+        words = line.split(None, 1)
+        if len(words) == 2 and words[0] == 'ssid':
+            ssid = words[1]
+        elif len(words) == 2 and words[0] == 'channel':
+            channel = int(words[1].split()[0])
+    return ssid, channel
+
+
+def stations():
+    """MAC addresses of the devices connected to the access point"""
+    return [line.split()[1].lower() for line in run(['iw', 'dev', AP, 'station', 'dump']).splitlines()
+            if line.startswith('Station ')]
+
+
+def leases():
+    """mac -> (ip, host name) from the dnsmasq leases file"""
+    result = {}
+    for line in read_file(LEASES).splitlines():
+        fields = line.split()
+        if len(fields) >= 4:
+            result[fields[1].lower()] = (fields[2], '' if fields[3] == '*' else fields[3])
+    return result
+
+
+def uplink():
+    """interface of the default route, empty if there is none"""
+    for line in run(['ip', 'route', 'show', 'default']).splitlines():
+        words = line.split()
+        if 'dev' in words:
+            return words[words.index('dev') + 1]
+    return ''
+
+
+def ip_key(ip):
+    try:
+        return int(ip.rsplit('.', 1)[1])
+    except (IndexError, ValueError):
+        return 999
+
+
+class RpiHotspot:
+    def __init__(self):
+        bus = dbus.SystemBus()
+
+        self.service = VeDbusService('com.victronenergy.rpihotspot', bus, register=False)
+        self.service.add_path('/Mgmt/ProcessName', __file__)
+        self.service.add_path('/Mgmt/ProcessVersion', VERSION)
+        self.service.add_path('/Mgmt/Connection', 'Access point ' + AP)
+        self.service.add_path('/DeviceInstance', 0)
+        # 0: off, 1: running
+        self.service.add_path('/State', 0)
+        self.service.add_path('/Ssid', '')
+        self.service.add_path('/DefaultSsid', default_ssid())
+        self.service.add_path('/Channel', 0)
+        # interface used for internet sharing, empty if there is no internet connection
+        self.service.add_path('/Uplink', '')
+        # JSON array of { "mac", "ip", "name", "fixed" }
+        self.service.add_path('/Clients', '[]')
+        self.service.add_path('/ClientCount', 0)
+        self.service.register()
+
+        self.settings = SettingsDevice(bus, SETTINGS, self.setting_changed)
+        self.fixed = []
+
+        self.import_old_fixed_file()
+        self.apply_fixed()
+        self.update()
+        GLib.timeout_add_seconds(5, self.update)
+
+    def import_old_fixed_file(self):
+        if not os.path.exists(OLD_FIXED_FILE):
+            return
+        lines = [line.strip() for line in read_file(OLD_FIXED_FILE).splitlines()
+                 if line.strip() and not line.strip().startswith('#')]
+        if lines and not self.settings['fixed']:
+            log.info('importing %d fixed addresses from %s', len(lines), OLD_FIXED_FILE)
+            self.settings['fixed'] = ';'.join(lines)
+        os.rename(OLD_FIXED_FILE, OLD_FIXED_FILE + '.imported')
+
+    def setting_changed(self, name, old, new):
+        log.info('setting %s changed to "%s"', name, new)
+        if name == 'fixed':
+            self.apply_fixed()
+            self.update()
+        elif name in RESTART_SETTINGS and os.path.exists(HOSTAPD_SERVICE):
+            log.info('restarting the access point')
+            subprocess.call(['svc', '-t', HOSTAPD_SERVICE])
+
+    def apply_fixed(self):
+        self.fixed = parse_fixed(self.settings['fixed'])
+        os.makedirs(os.path.dirname(HOSTS_FILE), exist_ok=True)
+        tmp = HOSTS_FILE + '.tmp'
+        with open(tmp, 'w') as f:
+            for entry in self.fixed:
+                f.write(','.join(field for field in entry if field) + '\n')
+        os.replace(tmp, HOSTS_FILE)
+        log.info('%d fixed addresses', len(self.fixed))
+
+        # the running dnsmasq of the access point reads its hosts file again on SIGHUP
+        try:
+            os.kill(int(read_file(DNSMASQ_PID)), signal.SIGHUP)
+        except (ValueError, OSError):
+            pass
+
+    def update(self):
+        ssid, channel = ap_info()
+        clients = []
+        if ssid:
+            fixed = {mac: (ip, name) for mac, ip, name in self.fixed}
+            current = leases()
+            for mac in stations():
+                ip, name = current.get(mac, ('', ''))
+                if mac in fixed:
+                    ip = ip or fixed[mac][0]
+                    name = fixed[mac][1] or name
+                clients.append({'mac': mac, 'ip': ip, 'name': name, 'fixed': mac in fixed})
+            clients.sort(key=lambda c: (ip_key(c['ip']), c['mac']))
+
+        self.service['/State'] = 1 if ssid else 0
+        self.service['/Ssid'] = ssid
+        self.service['/Channel'] = channel
+        self.service['/Uplink'] = uplink()
+        self.service['/Clients'] = json.dumps(clients, separators=(',', ':'))
+        self.service['/ClientCount'] = len(clients)
+        return True
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
+    DBusGMainLoop(set_as_default=True)
+    RpiHotspot()
+    log.info('started')
+    GLib.MainLoop().run()
+
+
+if __name__ == '__main__':
+    main()
