@@ -19,6 +19,9 @@ pkg=/data/RpiHotspot
 ap=ap0
 ap_addr=172.24.24.1/24
 conf=/run/hostapd.conf
+# fixed addresses for chosen clients (DHCP reservations), in the SetupHelper
+# options directory so that package and firmware updates keep them
+fixed=/data/setupOptions/RpiHotspot/fixedAddresses
 
 hostapd_pid=
 dnsmasq_pid=
@@ -139,7 +142,13 @@ ip addr flush dev $ap
 ip addr add $ap_addr dev $ap || retry "could not set the address of $ap"
 ip link set $ap up
 
-dnsmasq -k -C $pkg/dnsmasq.ap.conf -x /run/dnsmasq.ap.pid &
+fixed_opt=
+if [ -f "$fixed" ]; then
+	fixed_opt="--dhcp-hostsfile=$fixed"
+	echo "fixed addresses: $(grep -cvE '^[[:space:]]*(#|$)' "$fixed")"
+fi
+
+dnsmasq -k -C $pkg/dnsmasq.ap.conf -x /run/dnsmasq.ap.pid $fixed_opt &
 dnsmasq_pid=$!
 
 echo "starting access point $ssid on channel $channel"

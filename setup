@@ -17,6 +17,11 @@
 # switching the access point off makes venus-platform run "svectl -r", which
 # also deletes /opt/victronenergy/service/hostapd.
 
+#
+# Fixed IP addresses for chosen clients go in $setupOptionsDir/fixedAddresses
+# (/data/setupOptions/RpiHotspot), which hostapd-run passes to dnsmasq. It is
+# created from the example in this package and never overwritten.
+
 templateDir="/opt/victronenergy/service-templates/hostapd"
 templateConf="/opt/victronenergy/service-templates/conf/hostapd.conf"
 svectl="/opt/victronenergy/venus-platform/svectl"
@@ -63,6 +68,9 @@ if [ $scriptAction == 'INSTALL' ]; then
 				&& cp "$scriptDir/template/hostapd.conf" "$templateConf"; then
 			# the password setting is normally added by the hostapd package
 			addAllDbusSettings
+			if ! [ -e "$setupOptionsDir/fixedAddresses" ]; then
+				cp "$scriptDir/fixedAddresses" "$setupOptionsDir/fixedAddresses"
+			fi
 		else
 			setInstallFailed $EXIT_ERROR "could not install the hostapd service template"
 		fi

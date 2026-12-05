@@ -37,6 +37,30 @@ The network is called `venus-<unique id>`.
 
 Logs: `/var/log/hostapd/current`
 
+## Fixed IP addresses
+
+A client can always get the same address from the access point. Add it to
+`/data/setupOptions/RpiHotspot/fixedAddresses`, one line per client:
+
+    24:6f:28:12:34:56,172.24.24.201,afterburner
+
+- MAC address, IP address and an optional name.
+- Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 - 172.24.24.254. The
+  addresses 172.24.24.10 - 172.24.24.200 are given to the other clients.
+- The client stays on DHCP (automatic). The MAC addresses of the connected
+  clients are in `/run/dnsmasq.leases`.
+- Phones often use a private (random) MAC address per network. Turn that off
+  for this network, or use the address the phone shows for it.
+- Apply changes with `svc -t /service/hostapd`, which restarts the access
+  point.
+
+The file is created on install with these notes as comments. Package and
+firmware updates don't change it.
+
+A device that only supports a static address can also be set up by hand, with
+an address from the ranges above, netmask 255.255.255.0 and gateway / DNS
+172.24.24.1.
+
 ## Limitations
 
 - Raspberry Pi 2 / 3 / Zero 2 W (`raspberrypi2`) and Raspberry Pi 4

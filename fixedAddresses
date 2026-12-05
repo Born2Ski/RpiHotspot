@@ -1,0 +1,15 @@
+# RpiHotspot: fixed IP addresses for clients of the access point
+#
+# One client per line:  <MAC address>,<IP address>[,<name>]
+# for example:
+#   24:6f:28:12:34:56,172.24.24.201,afterburner
+#
+# - Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 - 172.24.24.254.
+#   172.24.24.10 - 172.24.24.200 are handed out to the other clients and
+#   172.24.24.1 is this device.
+# - The client must be set to DHCP (automatic): it then gets this address
+#   every time it connects.
+# - MAC addresses of the connected clients: cat /run/dnsmasq.leases
+# - Apply changes: svc -t /service/hostapd (restarts the access point)
+#
+# This file is not changed by package or firmware updates.
