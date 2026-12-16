@@ -91,7 +91,7 @@ the setup script installs:
   from this package)
 - the settings in `DbusSettingsList`
 - the RpiHotspot service (`services/RpiHotspot`, runs `rpihotspot.py`)
-- the gui-v2 UI plugin: `/data/apps/available/RpiHotspot/gui-v2/RpiHotspot.json`
+- the gui-v2 UI plugins: `/data/apps/available/RpiHotspot/gui-v2/*.json`
   and the link `/data/apps/enabled/RpiHotspot`
 
 and restarts venus-platform.
@@ -113,9 +113,15 @@ is written to its configuration, and switching it off removes the limit.
 
 ## Building the gui-v2 plugin
 
-The QML pages are in `gui-v2-source/RpiHotspot`. `gui-v2/RpiHotspot.json` is
-built from them with the gui-v2 plugin compiler of Victron Energy
-(`gui-v2-plugin-compiler.py`, in the gui-v2 repository and package) and the
+There are two plugins, gui-v2 only loads the one for its own version:
+
+- `gui-v2-source/RpiHotspot`: gui-v2 v1.4.4 and later, uses the
+  `Victron.GuiPlugins` types that gui-v2 keeps stable for plugins
+- `gui-v2-source/RpiHotspot_GuiV13`: gui-v2 v1.3.22 to v1.4.2, which don't have
+  those types. Later versions refuse these pages.
+
+`gui-v2/*.json` is built from them with the gui-v2 plugin compiler of Victron
+Energy (`tools/gui-v2-plugin-compiler.py` of gui-v2 v1.4.4 or later) and the
 Qt 6 tools `rcc`, `lupdate` and `lrelease`:
 
     gui-v2-source/build.sh /path/to/gui-v2-plugin-compiler.py
@@ -128,8 +134,16 @@ Qt 6 tools `rcc`, `lupdate` and `lrelease`:
 - Venus OS v3.85 or later (the bundled hostapd is linked against its libraries).
 - The built-in wifi can only use one channel at a time, see Channel above. The
   access point is restarted when the channel of the wifi connection changes.
+  Stopping the access point also interrupts the wifi connection of the Pi, and
+  the Pi can't connect while the access point is on another channel. So the
+  access point first waits for that connection: up to 60 seconds if a known
+  network is in range, else 20 seconds. When a known network comes in range
+  later, the access point stops for up to 60 seconds to let the Pi connect, at
+  most every 10 minutes.
+- On 5 GHz the access point often can't start, depending on the channel. Use
+  2.4 GHz only if the Pi's own network is on 5 GHz too.
   With 2.4 GHz only, a 5 GHz network can't be used: use ethernet or a 2.4 GHz
   network for the Pi's own connection.
-- The RpiHotspot page needs gui-v2 v1.3.22 or later (made for v1.3.22 and
-  v1.4.6) and is shown on the Pi's own display. gui-v2 UI plugins are still marked experimental by Victron
+- The RpiHotspot page needs gui-v2 v1.3.22 or later, except v1.4.3, and is
+  shown on the Pi's own display. gui-v2 UI plugins are still marked experimental by Victron
   Energy, and Remote Console in a browser may not show the page.

@@ -1,16 +1,16 @@
 /*
 ** RpiHotspot: add or change the fixed IP address of a device
 **
-** An entry with the same MAC address is replaced.
+** An entry with the same MAC address is replaced. A plugin page can't close
+** itself, so after saving it shows that the address is saved.
 */
 
 import QtQuick
-import Victron.VenusOS
+import Victron.GuiPlugins
 
-Page {
+PluginPage {
 	id: root
 
-	property string settingsUid
 	property string mac
 	property string name
 
@@ -18,8 +18,34 @@ Page {
 			? fixedAddresses.value.split(";").filter(entry => entry.trim().length > 0)
 			: []
 
-	function normalizedMac(text) {
-		return text.trim().toLowerCase().replace(/-/g, ":")
+	readonly property string newMac: normalizedMac(macField.secondaryText)
+	readonly property string newIp: ipField.secondaryText.trim()
+	readonly property string newName: nameField.secondaryText.trim()
+	readonly property string newEntry: [newMac, newIp, newName].filter(field => field.length > 0).join(",")
+	readonly property bool saved: entries.includes(newEntry)
+
+	// what is wrong with the input, empty if it can be saved
+	readonly property string problem: {
+		if (!fixedAddresses.valid) {
+			return "The settings are not available."
+		} else if (newMac === "") {
+			return "Enter the MAC address of the device."
+		} else if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(newMac)) {
+			return "'%1' is not a valid MAC address.".arg(newMac)
+		} else if (!/^172\.24\.24\.([2-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$/.test(newIp)) {
+			return "Use an IP address from 172.24.24.2 to 172.24.24.254."
+		} else if (newName !== "" && !/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(newName)) {
+			return "'%1' is not a valid name. Use letters, digits and '-'.".arg(newName)
+		}
+		const usedBy = macUsing(newIp)
+		if (usedBy !== "" && usedBy !== newMac) {
+			return "%1 is already used by %2.".arg(newIp).arg(usedBy)
+		}
+		return ""
+	}
+
+	function normalizedMac(string) {
+		return string.trim().toLowerCase().replace(/-/g, ":")
 	}
 
 	// MAC address of the entry that uses ip, empty if none
@@ -35,14 +61,7 @@ Page {
 
 	// first address outside the range for devices without a fixed address
 	function freeAddress() {
-		const candidates = []
-		for (let i = 201; i <= 254; ++i) {
-			candidates.push(i)
-		}
-		for (let i = 2; i <= 9; ++i) {
-			candidates.push(i)
-		}
-		for (const i of candidates) {
+		for (let i = 201; i !== 10; i = i === 254 ? 2 : i + 1) {
 			if (macUsing("172.24.24." + i) === "") {
 				return "172.24.24." + i
 			}
@@ -50,99 +69,70 @@ Page {
 		return ""
 	}
 
-	VeQuickItem {
-		id: fixedAddresses
-		uid: root.settingsUid + "/FixedAddresses"
+	// Once, when the fixed addresses are known. Not a binding: that would change
+	// the address again after saving it.
+	function suggestAddress() {
+		if (fixedAddresses.valid && ipField.secondaryText === "") {
+			ipField.secondaryText = freeAddress()
+		}
 	}
 
-	GradientListView {
-		model: VisibleItemModel {
-			ListTextField {
-				id: macField
+	function save() {
+		const list = entries.filter(entry => normalizedMac(entry.split(",")[0]) !== newMac)
+		list.push(newEntry)
+		fixedAddresses.setValue(list.join(";"))
+	}
 
-				text: "MAC address"
-				secondaryText: root.mac
-				placeholderText: "00:00:00:00:00:00"
-				writeAccessLevel: VenusOS.User_AccessType_User
-				validateInput: function() {
-					const mac = root.normalizedMac(secondaryText)
-					if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac)) {
-						return Utils.validationResult(VenusOS.InputValidation_Result_Error,
-							"'%1' is not a valid MAC address.".arg(secondaryText.trim()))
-					}
-					return Utils.validationResult(VenusOS.InputValidation_Result_OK, "", mac)
-				}
-				saveInput: function() {}
-			}
+	title: "Add fixed IP address"
 
-			ListIpAddressField {
-				id: ipField
+	Component.onCompleted: suggestAddress()
 
-				secondaryText: root.freeAddress()
-				writeAccessLevel: VenusOS.User_AccessType_User
-				validateInput: function() {
-					const ip = secondaryText.trim()
-					if (!/^172\.24\.24\.([2-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$/.test(ip)) {
-						return Utils.validationResult(VenusOS.InputValidation_Result_Error,
-							"Use an address from 172.24.24.2 to 172.24.24.254.")
-					}
-					const usedBy = root.macUsing(ip)
-					if (usedBy !== "" && usedBy !== root.normalizedMac(macField.secondaryText)) {
-						return Utils.validationResult(VenusOS.InputValidation_Result_Error,
-							"%1 is already used by %2.".arg(ip).arg(usedBy))
-					}
-					return Utils.validationResult(VenusOS.InputValidation_Result_OK, "", ip)
-				}
-				saveInput: function() {}
-			}
+	PluginDataItem {
+		id: fixedAddresses
+		serviceType: "settings"
+		path: "/Settings/RpiHotspot/FixedAddresses"
+		onValidChanged: root.suggestAddress()
+	}
 
-			PrimaryListLabel {
-				text: "Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 - 172.24.24.254. The other addresses are given to devices without a fixed address."
-			}
+	PluginItemListView {
+		PluginListTextField {
+			id: macField
 
-			ListTextField {
-				id: nameField
+			text: "MAC address"
+			secondaryText: root.mac
+			placeholderText: "00:00:00:00:00:00"
+			maximumLength: 17
+			writeAccessLevel: PluginAccessLevel.User
+		}
 
-				text: "Name"
-				secondaryText: root.name
-				placeholderText: "Optional"
-				maximumLength: 63
-				writeAccessLevel: VenusOS.User_AccessType_User
-				validateInput: function() {
-					const name = secondaryText.trim()
-					if (name.length > 0 && !/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(name)) {
-						return Utils.validationResult(VenusOS.InputValidation_Result_Error,
-							"'%1' is not a valid name. Use letters, digits and '-'.".arg(name))
-					}
-					return Utils.validationResult(VenusOS.InputValidation_Result_OK, "", name)
-				}
-				saveInput: function() {}
-			}
+		PluginListTextField {
+			id: ipField
 
-			ListButton {
-				secondaryText: "Save"
-				writeAccessLevel: VenusOS.User_AccessType_User
-				onClicked: {
-					const fields = [macField, ipField, nameField]
-					for (let i = 0; i < fields.length; ++i) {
-						if (fields[i].runValidation(VenusOS.InputValidation_ValidateAndSave) !== VenusOS.InputValidation_Result_OK) {
-							return
-						}
-					}
+			text: "IP address"
+			caption: "Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 - 172.24.24.254. The other addresses are given to devices without a fixed address."
+			secondaryText: ""
+			maximumLength: 15
+			writeAccessLevel: PluginAccessLevel.User
+		}
 
-					const mac = root.normalizedMac(macField.secondaryText)
-					const entry = [mac, ipField.secondaryText.trim(), nameField.secondaryText.trim()]
-							.filter(field => field.length > 0)
-							.join(",")
-					const list = root.entries.filter(e => root.normalizedMac(e.split(",")[0]) !== mac)
-					list.push(entry)
-					fixedAddresses.setValue(list.join(";"))
+		PluginListTextField {
+			id: nameField
 
-					Global.showToastNotification(VenusOS.Notification_Info,
-						"The device gets this address the next time it connects.", 5000)
-					Global.pageManager.popPage()
-				}
-			}
+			text: "Name"
+			caption: "Optional. Letters, digits and '-'."
+			secondaryText: root.name
+			placeholderText: "afterburner"
+			maximumLength: 63
+			writeAccessLevel: PluginAccessLevel.User
+		}
+
+		PluginListButton {
+			text: root.saved ? "Saved" : "Fixed IP address"
+			caption: root.saved ? "The device gets this address the next time it connects." : root.problem
+			secondaryText: "Save"
+			interactive: !root.saved && root.problem === ""
+			writeAccessLevel: PluginAccessLevel.User
+			onClicked: root.save()
 		}
 	}
 }

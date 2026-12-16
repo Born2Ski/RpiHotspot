@@ -77,11 +77,12 @@ if [ $scriptAction == 'INSTALL' ]; then
 		fi
 	fi
 
-	# gui-v2 notices the plugin by itself, no restart needed
+	# gui-v2 notices the plugin by itself, no restart needed. There is one for
+	# gui-v2 v1.3.22 - v1.4.2 and one for later versions, gui-v2 loads the right one
 	if ! $installFailed; then
 		logMessage "installing the gui-v2 plugin"
 		if ! mkdir -p "$appDir/gui-v2" "${appLink%/*}" \
-				|| ! cp "$scriptDir/gui-v2/RpiHotspot.json" "$appDir/gui-v2/RpiHotspot.json" \
+				|| ! cp "$scriptDir/gui-v2/"*.json "$appDir/gui-v2/" \
 				|| ! ln -sfn "$appDir" "$appLink"; then
 			logMessage "WARNING: could not install the gui-v2 plugin"
 		fi

@@ -1,3 +1,12 @@
+v1.5:
+	the RpiHotspot page opens with gui-v2 v1.4.4 and later (Venus OS v3.90
+	beta): new pages that use the plugin types of gui-v2 (Victron.GuiPlugins),
+	v1.4 of this package didn't fix that. Older versions use the previous pages
+	with those, the password and a fixed address are saved with a Save button
+	the access point waits for the wifi client connection before it starts:
+	when it was restarted, the Pi could lose its wifi connection until a reboot
+	when a known wifi network comes in range, the access point makes way for it
+
 v1.4:
 	the RpiHotspot pages work with gui-v2 v1.4 (Venus OS v3.90 beta) too: they
 	didn't open there ("Cannot assign to non-existent property caption")

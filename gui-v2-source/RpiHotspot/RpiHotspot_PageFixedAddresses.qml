@@ -1,77 +1,59 @@
 /*
-** RpiHotspot: fixed IP addresses of the access point clients
+** RpiHotspot: fixed IP addresses for chosen devices (DHCP reservations)
 **
 ** /Settings/RpiHotspot/FixedAddresses: "mac,ip[,name];mac,ip[,name];..."
 */
 
 import QtQuick
-import Victron.VenusOS
+import Victron.GuiPlugins
 
-Page {
+PluginPage {
 	id: root
-
-	property string settingsUid
 
 	readonly property var entries: fixedAddresses.value
 			? fixedAddresses.value.split(";").filter(entry => entry.trim().length > 0)
 			: []
 
-	VeQuickItem {
+	title: "Fixed IP addresses"
+
+	PluginDataItem {
 		id: fixedAddresses
-		uid: root.settingsUid + "/FixedAddresses"
+		serviceType: "settings"
+		path: "/Settings/RpiHotspot/FixedAddresses"
 	}
 
-	GradientListView {
-		header: SettingsColumn {
-			width: parent?.width ?? 0
-
-			ListNavigation {
-				text: "Add fixed IP address"
-				iconSource: "qrc:/images/icon_plus_32.svg"
-				iconColor: Theme.color_brand ?? Theme.color_ok // gui-v2 v1.4 ?? v1.3
-				hasSubMenu: false
-				onClicked: Global.pageManager.pushPage("qrc:/RpiHotspot/RpiHotspot_PageAddFixed.qml", {
-					title: text,
-					settingsUid: root.settingsUid
-				})
-			}
-
-			SettingsListHeader {
-				text: "Select an address to remove it"
-				preferredVisible: root.entries.length > 0
-			}
-		}
-
-		model: root.entries
-
-		delegate: ListNavigation {
-			readonly property var fields: modelData.split(",").map(field => field.trim())
-
-			// name and MAC address on two lines
-			text: fields[2] ? fields[2] + "\n" + fields[0] : fields[0]
-			secondaryText: fields[1] || ""
-			iconSource: "qrc:/images/icon_minus_32.svg"
-			iconColor: Theme.color_brand ?? Theme.color_ok // gui-v2 v1.4 ?? v1.3
-			hasSubMenu: false
-			onClicked: Global.dialogLayer.open(removeDialog, {
-				entry: modelData,
-				description: "%1 (%2)".arg(fields[1] || "").arg(fields[2] || fields[0])
-			})
-		}
-	}
-
-	Component {
+	PluginConfirmationDialog {
 		id: removeDialog
 
-		ModalWarningDialog {
-			property string entry
+		property string entry
 
-			title: "Remove fixed IP address?"
-			dialogDoneOptions: VenusOS.ModalDialog_DoneOptions_OkAndCancel
-			icon.color: Theme.color_orange
-			acceptText: CommonWords.remove
+		title: "Remove fixed IP address?"
+		acceptText: PluginWords.remove
+		onAccepted: fixedAddresses.setValue(root.entries.filter(e => e !== entry).join(";"))
+	}
 
-			onAccepted: fixedAddresses.setValue(root.entries.filter(e => e !== entry).join(";"))
+	PluginModelListView {
+		model: root.entries
+
+		header: PluginListNavigation {
+			text: "Add fixed IP address"
+			pageUrl: Qt.resolvedUrl("RpiHotspot_PageAddFixed.qml")
+		}
+
+		delegate: PluginListButton {
+			required property string modelData
+			readonly property var fields: modelData.split(",").map(field => field.trim())
+			readonly property string ip: fields[1] || ""
+
+			text: fields[2] || fields[0]
+			caption: fields[2] ? ip + " - " + fields[0] : ip
+			secondaryText: PluginWords.remove
+			writeAccessLevel: PluginAccessLevel.User
+			onClicked: {
+				removeDialog.entry = modelData
+				removeDialog.description = "%1 (%2)".arg(ip).arg(text)
+				removeDialog.open()
+			}
 		}
 	}
 }

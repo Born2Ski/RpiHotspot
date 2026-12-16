@@ -7,259 +7,240 @@
 **
 ** The access point password is /Settings/Services/AccessPointPassword, like on
 ** the GX devices. It is set here, since the password field of gui-v2 v1.3.22
-** to v1.4.6 (Settings / Connectivity / Wi-Fi) doesn't save it. venus-platform restarts
-** the access point when it changes.
+** to v1.4.6 (Settings / Connectivity / Wi-Fi) doesn't save it. venus-platform
+** restarts the access point when it changes.
 **
 ** 2.4 GHz only: the access point must use the channel of the wifi client
 ** connection, so the RpiHotspot service limits that connection to 2.4 GHz.
 **
-** These pages work with gui-v2 v1.3.22 and v1.4. In v1.4 only ListSwitch and
-** ListRadioButtonGroup have a caption, and Global.systemSettings,
-** Global.venusPlatform and Theme.color_ok are gone.
+** These are the pages for gui-v2 v1.4.4 and later, they only use
+** Victron.GuiPlugins. See ../RpiHotspot_GuiV13 for the older versions.
 */
 
 import QtQuick
-import Victron.VenusOS
+import Victron.GuiPlugins
 
-Page {
+PluginPage {
 	id: root
 
-	readonly property string systemSettingsUid: BackendConnection.serviceUidForType("settings")
-	readonly property string platformUid: BackendConnection.serviceUidForType("platform")
-	readonly property string settingsUid: systemSettingsUid + "/Settings/RpiHotspot"
-	readonly property string serviceUid: BackendConnection.serviceUidForType("rpihotspot")
-	readonly property bool passwordValid: validPassword(apPassword.value || "")
+	readonly property string savedPassword: apPassword.value || ""
 	readonly property int fixedCount: fixedAddresses.value
 			? fixedAddresses.value.split(";").filter(entry => entry.trim().length > 0).length
 			: 0
 
 	// WPA2 passphrase: 8 to 63 characters, as checked by hostapd-run
-	function validPassword(text) {
-		return text.length >= 8 && text.length <= 63
+	function validPassword(password) {
+		return password.length >= 8 && password.length <= 63
 	}
 
 	// number of bytes of a string in UTF-8: a network name can have at most 32
-	function utf8Length(text) {
-		let length = 0
-		for (let i = 0; i < text.length; ++i) {
-			const code = text.charCodeAt(i)
-			if (code < 0x80) {
-				length += 1
-			} else if (code < 0x800) {
-				length += 2
-			} else if (code >= 0xd800 && code < 0xdc00) {
-				length += 4 // surrogate pair
-				++i
-			} else {
-				length += 3
-			}
-		}
-		return length
+	function utf8Length(string) {
+		return encodeURIComponent(string).replace(/%[0-9A-F]{2}/g, "x").length
 	}
 
-	VeQuickItem {
-		id: accessPoint
-		uid: root.platformUid + "/Services/AccessPoint/Enabled"
-	}
-	VeQuickItem {
+	title: "RpiHotspot"
+
+	PluginDataItem {
 		id: apPassword
-		uid: root.systemSettingsUid + "/Settings/Services/AccessPointPassword"
+		serviceType: "settings"
+		path: "/Settings/Services/AccessPointPassword"
 	}
-	VeQuickItem {
+	PluginDataItem {
 		id: apState
-		uid: root.serviceUid + "/State"
+		serviceType: "rpihotspot"
+		path: "/State"
 	}
-	VeQuickItem {
+	PluginDataItem {
 		id: apSsid
-		uid: root.serviceUid + "/Ssid"
+		serviceType: "rpihotspot"
+		path: "/Ssid"
 	}
-	VeQuickItem {
+	PluginDataItem {
 		id: apChannel
-		uid: root.serviceUid + "/Channel"
+		serviceType: "rpihotspot"
+		path: "/Channel"
 	}
-	VeQuickItem {
+	PluginDataItem {
 		id: defaultSsid
-		uid: root.serviceUid + "/DefaultSsid"
+		serviceType: "rpihotspot"
+		path: "/DefaultSsid"
 	}
-	VeQuickItem {
+	PluginDataItem {
 		id: clientCount
-		uid: root.serviceUid + "/ClientCount"
+		serviceType: "rpihotspot"
+		path: "/ClientCount"
 	}
-	VeQuickItem {
+	PluginDataItem {
 		id: uplink
-		uid: root.serviceUid + "/Uplink"
+		serviceType: "rpihotspot"
+		path: "/Uplink"
 	}
-	VeQuickItem {
-		id: fixedAddresses
-		uid: root.settingsUid + "/FixedAddresses"
-	}
-	VeQuickItem {
-		id: only24
-		uid: root.settingsUid + "/Only24GHz"
-	}
-	VeQuickItem {
+	PluginDataItem {
 		id: uplinkChannel
-		uid: root.serviceUid + "/UplinkChannel"
+		serviceType: "rpihotspot"
+		path: "/UplinkChannel"
+	}
+	PluginDataItem {
+		id: fixedAddresses
+		serviceType: "settings"
+		path: "/Settings/RpiHotspot/FixedAddresses"
 	}
 
-	GradientListView {
-		id: settingsListView
+	PluginConfirmationDialog {
+		id: offDialog
 
-		model: VisibleItemModel {
-			ListSwitch {
-				text: "Access point"
-				checked: accessPoint.value === 1
-				preferredVisible: accessPoint.valid
-				writeAccessLevel: VenusOS.User_AccessType_User
-				onClicked: {
-					if (checked) {
-						Global.dialogLayer.open(confirmOffDialog)
-					} else {
-						accessPoint.setValue(1)
-					}
+		title: "Switch off the access point?"
+		description: "All devices connected to the access point lose their connection."
+		onAccepted: accessPointSwitch.dataItem.setValue(0)
+	}
+
+	PluginConfirmationDialog {
+		id: only24Dialog
+
+		title: "Use 2.4 GHz only?"
+		description: "If this device is connected to a Wi-Fi network on 5 GHz, it reconnects on 2.4 GHz. If the network isn't available on 2.4 GHz, this device loses its Wi-Fi connection."
+		onAccepted: only24Switch.dataItem.setValue(1)
+	}
+
+	PluginItemListView {
+		PluginListSwitch {
+			id: accessPointSwitch
+
+			text: "Access point"
+			dataItem.serviceType: "platform"
+			dataItem.path: "/Services/AccessPoint/Enabled"
+			preferredVisible: dataItem.valid
+			writeAccessLevel: PluginAccessLevel.User
+			updateDataOnClick: false
+			onClicked: {
+				// 'checked' is still the value from before the click
+				if (checked) {
+					offDialog.open()
+				} else {
+					dataItem.setValue(1)
 				}
 			}
+		}
 
-			ListTextField {
-				text: "Password"
-				dataItem.uid: apPassword.uid
-				placeholderText: "8 to 63 characters"
-				maximumLength: 63
-				writeAccessLevel: VenusOS.User_AccessType_User
-				validateInput: function() {
-					if (!root.validPassword(secondaryText)) {
-						return Utils.validationResult(VenusOS.InputValidation_Result_Error,
-							"The password must have 8 to 63 characters.")
-					}
-					return Utils.validationResult(VenusOS.InputValidation_Result_OK, "Password saved")
-				}
-			}
+		PluginListTextField {
+			id: passwordField
 
-			ListText {
-				text: "Status"
-				secondaryText: {
-					if (!apState.valid) {
-						return "RpiHotspot service not running"
-					} else if (accessPoint.value !== 1) {
-						return "Off"
-					} else if (apState.value !== 1 && !root.passwordValid) {
-						return "Waiting for a password"
-					} else if (apState.value !== 1 && only24.value === 1 && uplinkChannel.value > 14) {
-						return "Waiting for a 2.4 GHz Wi-Fi connection"
-					} else if (apState.value !== 1) {
-						return "Starting"
-					}
+			text: "Password"
+			caption: "8 to 63 characters. Devices need it to connect to the access point."
+			secondaryText: root.savedPassword
+			placeholderText: "Enter password"
+			maximumLength: 63
+			writeAccessLevel: PluginAccessLevel.User
+		}
+
+		// The password is only saved with this button: a text field would also
+		// save one that is too short, which stops the access point.
+		PluginListButton {
+			text: "New password"
+			caption: interactive
+				? "Not saved yet. Saving it restarts the access point."
+				: "Not saved: the password must have 8 to 63 characters."
+			secondaryText: "Save"
+			preferredVisible: passwordField.secondaryText !== root.savedPassword
+			interactive: root.validPassword(passwordField.secondaryText)
+			writeAccessLevel: PluginAccessLevel.User
+			onClicked: apPassword.setValue(passwordField.secondaryText)
+		}
+
+		PluginListText {
+			text: PluginWords.status
+			secondaryText: {
+				if (!apState.valid) {
+					return "RpiHotspot service not running"
+				} else if (accessPointSwitch.dataItem.value !== 1) {
+					return "Off"
+				} else if (apState.value === 1) {
 					return "On, channel %1".arg(apChannel.value)
+				} else if (!root.validPassword(root.savedPassword)) {
+					return "Waiting for a password"
+				} else if (only24Switch.dataItem.value === 1 && uplinkChannel.value > 14) {
+					return "Waiting for a 2.4 GHz Wi-Fi connection"
 				}
-			}
-
-			ListText {
-				text: "Network name"
-				secondaryText: apSsid.value || ""
-				preferredVisible: apState.value === 1
-			}
-
-			ListNavigation {
-				text: "Connected devices"
-				secondaryText: clientCount.valid ? clientCount.value : "--"
-				onClicked: Global.pageManager.pushPage("qrc:/RpiHotspot/RpiHotspot_PageClients.qml", {
-					title: text,
-					serviceUid: root.serviceUid,
-					settingsUid: root.settingsUid
-				})
-			}
-
-			ListNavigation {
-				text: "Fixed IP addresses"
-				secondaryText: root.fixedCount
-				onClicked: Global.pageManager.pushPage("qrc:/RpiHotspot/RpiHotspot_PageFixedAddresses.qml", {
-					title: text,
-					settingsUid: root.settingsUid
-				})
-			}
-
-			SettingsListHeader {
-				text: "Changing these settings restarts the access point"
-			}
-
-			ListTextField {
-				text: "Network name"
-				dataItem.uid: root.settingsUid + "/Ssid"
-				placeholderText: defaultSsid.value || ""
-				maximumLength: 32
-				writeAccessLevel: VenusOS.User_AccessType_User
-				validateInput: function() {
-					const name = secondaryText.trim()
-					if (root.utf8Length(name) > 32) {
-						return Utils.validationResult(VenusOS.InputValidation_Result_Error,
-							"The network name is too long.")
-					}
-					return Utils.validationResult(VenusOS.InputValidation_Result_OK, "", name)
-				}
-				saveInput: function() {
-					dataItem.setValue(secondaryText.trim())
-				}
-			}
-
-			ListRadioButtonGroup {
-				text: "Channel"
-				caption: "When this device is connected to a Wi-Fi network, the access point always uses the channel of that network."
-				dataItem.uid: root.settingsUid + "/Channel"
-				writeAccessLevel: VenusOS.User_AccessType_User
-				optionModel: {
-					const options = [ { display: "Automatic", value: 0 } ]
-					for (let channel = 1; channel <= 13; ++channel) {
-						options.push({ display: "" + channel, value: channel })
-					}
-					return options
-				}
-			}
-
-			ListSwitch {
-				text: "2.4 GHz only"
-				caption: "This device only connects to Wi-Fi networks on 2.4 GHz, so the access point is always on 2.4 GHz. A Wi-Fi network that is only on 5 GHz can't be used."
-				checked: only24.value === 1
-				preferredVisible: only24.valid
-				writeAccessLevel: VenusOS.User_AccessType_User
-				onClicked: {
-					if (checked) {
-						only24.setValue(0)
-					} else {
-						Global.dialogLayer.open(confirmOnly24Dialog)
-					}
-				}
-			}
-
-			ListSwitch {
-				text: "Share internet"
-				caption: uplink.value
-					? "Devices on the access point get internet access through %1.".arg(uplink.value)
-					: "Devices on the access point get internet access through this device. It has no internet connection now."
-				dataItem.uid: root.settingsUid + "/InternetSharing"
-				writeAccessLevel: VenusOS.User_AccessType_User
+				return "Starting"
 			}
 		}
-	}
 
-	Component {
-		id: confirmOnly24Dialog
-
-		ModalWarningDialog {
-			dialogDoneOptions: VenusOS.ModalDialog_DoneOptions_OkAndCancel
-			title: "Use 2.4 GHz only?"
-			description: "If this device is connected to a Wi-Fi network on 5 GHz, it reconnects on 2.4 GHz. If the network isn't available on 2.4 GHz, this device loses its Wi-Fi connection."
-			onAccepted: only24.setValue(1)
+		PluginListText {
+			text: "Network name"
+			secondaryText: apSsid.value || ""
+			preferredVisible: apState.value === 1
 		}
-	}
 
-	Component {
-		id: confirmOffDialog
+		PluginListNavigation {
+			text: "Connected devices"
+			secondaryText: clientCount.valid ? clientCount.value : "--"
+			pageUrl: Qt.resolvedUrl("RpiHotspot_PageClients.qml")
+		}
 
-		ModalWarningDialog {
-			dialogDoneOptions: VenusOS.ModalDialog_DoneOptions_OkAndCancel
-			title: "Switch off the access point?"
-			description: "All devices connected to the access point lose their connection."
-			onAccepted: accessPoint.setValue(0)
+		PluginListNavigation {
+			text: "Fixed IP addresses"
+			secondaryText: root.fixedCount
+			pageUrl: Qt.resolvedUrl("RpiHotspot_PageFixedAddresses.qml")
+		}
+
+		PluginSettingsListHeader {
+			text: "Changing these settings restarts the access point"
+		}
+
+		PluginListTextField {
+			text: "Network name"
+			caption: root.utf8Length(secondaryText.trim()) > 32
+				? "This name is too long, the default name is used."
+				: "Leave empty for the default name."
+			dataItem.serviceType: "settings"
+			dataItem.path: "/Settings/RpiHotspot/Ssid"
+			placeholderText: defaultSsid.value || ""
+			maximumLength: 32
+			writeAccessLevel: PluginAccessLevel.User
+		}
+
+		PluginListRadioButtonGroup {
+			text: "Channel"
+			caption: "When this device is connected to a Wi-Fi network, the access point always uses the channel of that network."
+			dataItem.serviceType: "settings"
+			dataItem.path: "/Settings/RpiHotspot/Channel"
+			writeAccessLevel: PluginAccessLevel.User
+			optionModel: {
+				const options = [ { display: "Automatic", value: 0 } ]
+				for (let channel = 1; channel <= 13; ++channel) {
+					options.push({ display: "" + channel, value: channel })
+				}
+				return options
+			}
+		}
+
+		PluginListSwitch {
+			id: only24Switch
+
+			text: "2.4 GHz only"
+			caption: "This device only connects to Wi-Fi networks on 2.4 GHz, so the access point is always on 2.4 GHz. A Wi-Fi network that is only on 5 GHz can't be used."
+			dataItem.serviceType: "settings"
+			dataItem.path: "/Settings/RpiHotspot/Only24GHz"
+			preferredVisible: dataItem.valid
+			writeAccessLevel: PluginAccessLevel.User
+			updateDataOnClick: false
+			onClicked: {
+				if (checked) {
+					dataItem.setValue(0)
+				} else {
+					only24Dialog.open()
+				}
+			}
+		}
+
+		PluginListSwitch {
+			text: "Share internet"
+			caption: uplink.value
+				? "Devices on the access point get internet access through %1.".arg(uplink.value)
+				: "Devices on the access point get internet access through this device. It has no internet connection now."
+			dataItem.serviceType: "settings"
+			dataItem.path: "/Settings/RpiHotspot/InternetSharing"
+			writeAccessLevel: PluginAccessLevel.User
 		}
 	}
 }

@@ -13,6 +13,9 @@
 #  - has no factory wifi password: it waits for one to be set in the GUI
 #  - can only use one channel at a time: the access point follows the channel
 #    of the wifi client connection, if there is one
+#  - drops the wifi client connection when the access point stops, and can't
+#    connect again while the access point is on another channel. So the access
+#    point first waits for that connection, see wait_for_sta
 #  - doesn't run dnsmasq for ap0: this script runs it
 #
 # The settings of the RpiHotspot page in the GUI (/Settings/RpiHotspot) are read
@@ -33,6 +36,12 @@ conf=/run/hostapd.conf
 fixed_hosts=/run/rpihotspot/fixed-hosts
 # ip_forward before internet sharing switched it on
 forward_saved=/run/rpihotspot/ip_forward
+# wifi networks set up in the GUI
+connman_dir=/data/var/lib/connman
+# uptime when waiting for the wifi client connection failed
+sta_failed=/run/rpihotspot/sta_failed
+# seconds before the access point makes way for that connection again
+sta_retry=600
 
 hostapd_pid=
 dnsmasq_pid=
@@ -116,6 +125,75 @@ sta_channel() {
 	fi
 }
 
+uptime_s() {
+	cut -d. -f1 /proc/uptime
+}
+
+# names (in hex) of the wifi networks set up in the GUI, from the connman
+# directory names: wifi_<mac>_<name in hex>_managed_<security>
+known_networks() {
+	for dir in $connman_dir/wifi_*_managed_*; do
+		grep -qs '^Favorite=true' "$dir/settings" || continue
+		dir=${dir##*/wifi_}
+		dir=${dir#*_}
+		echo "${dir%%_*}"
+	done
+}
+
+# true if one of those networks was seen in the last 30 seconds (with 2.4 GHz
+# only: on 2.4 GHz). iw shows special characters in names as \xNN.
+known_in_range() {
+	[ "$(get_setting Only24GHz)" = 1 ] && max=3000 || max=100000
+	iw dev "$sta" scan dump 2>/dev/null | awk -v known="$(known_networks | tr '\n' ' ')" -v max=$max '
+		BEGIN {
+			for (i = 32; i < 127; i++) hex[sprintf("%c", i)] = sprintf("%02x", i)
+			n = split(known, list, " ")
+			for (i = 1; i <= n; i++) is_known[list[i]] = 1
+		}
+		/^BSS / { age = 999999; freq = 999999 }
+		/^\tfreq: / { freq = $2 + 0 }
+		/^\tlast seen: [0-9]+ ms ago/ { age = $3 + 0 }
+		/^\tSSID: / {
+			name = substr($0, 8)
+			out = ""
+			while (length(name)) {
+				if (name ~ /^\\x[0-9a-f][0-9a-f]/) {
+					out = out substr(name, 3, 2)
+					name = substr(name, 5)
+				} else {
+					out = out hex[substr(name, 1, 1)]
+					name = substr(name, 2)
+				}
+			}
+			if (age < 30000 && freq < max && (out in is_known)) found = 1
+		}
+		END { exit !found }'
+}
+
+# Waits for the wifi client connection before the access point starts: up to 60
+# seconds if one of its networks is in range, else 20 seconds.
+wait_for_sta() {
+	[ -z "$(sta_channel)" ] || return
+	[ -n "$(known_networks)" ] || return
+	echo "waiting for the wifi client connection"
+	iw dev "$sta" scan trigger >/dev/null 2>&1
+	waited=0
+	while [ -z "$(sta_channel)" ]; do
+		if [ $waited -ge 60 ]; then
+			echo "WARNING: could not connect to a wifi network in range, trying again in $((sta_retry / 60)) minutes"
+			uptime_s >$sta_failed
+			return
+		fi
+		if [ $waited -ge 20 ] && ! known_in_range; then
+			echo "no known wifi network in range"
+			return
+		fi
+		pause 2
+		waited=$((waited + 2))
+	done
+	rm -f $sta_failed
+}
+
 # same as hostapd-run of the GX devices: only accept 8 to 63 characters
 get_password() {
 	dbus-send --system --print-reply --dest=com.victronenergy.settings /Settings/Services/AccessPointPassword com.victronenergy.BusItem.GetValue 2>/dev/null |
@@ -164,7 +242,7 @@ else
 fi
 
 # network name set in the GUI: 1 to 32 bytes
-name=$(get_setting Ssid)
+name=$(get_setting Ssid | sed 's/^[ \t]*//; s/[ \t]*$//')
 if [ -n "$name" ]; then
 	if [ $(( $(printf '%s' "$name" | wc -c) )) -le 32 ]; then
 		ssid=$name
@@ -172,6 +250,9 @@ if [ -n "$name" ]; then
 		echo "WARNING: network name \"$name\" is longer than 32 bytes, using $ssid"
 	fi
 fi
+
+mkdir -p /run/rpihotspot
+wait_for_sta
 
 # the wifi client connection decides the channel, else the channel set in the
 # GUI (0: automatic) or 1
@@ -232,6 +313,13 @@ hostapd_pid=$!
 
 # The access point and the wifi client connection must use the same channel.
 # Restart when the client connects to a network on another channel.
+#
+# Without a connection, look for its networks after 1 minute and then every 5
+# minutes (that briefly interrupts the access point). If one is in range, the
+# connection probably fails because of the access point: restart, so that
+# wait_for_sta lets it connect first. If that fails, not again for sta_retry.
+lost=0
+scanned=false
 while kill -0 $hostapd_pid 2>/dev/null; do
 	if ! kill -0 $dnsmasq_pid 2>/dev/null; then
 		retry "dnsmasq stopped"
@@ -243,6 +331,26 @@ while kill -0 $hostapd_pid 2>/dev/null; do
 	if [ -n "$now" ] && [ "$now" != "$channel" ]; then
 		echo "the wifi client connection is on channel $now, restarting the access point"
 		exit 1
+	fi
+
+	if [ -n "$now" ] || [ -z "$(known_networks)" ]; then
+		lost=0
+		scanned=false
+		continue
+	fi
+	lost=$((lost + 1))
+	if $scanned; then
+		scanned=false
+		if known_in_range; then
+			echo "a known wifi network is in range, restarting the access point to connect to it first"
+			exit 1
+		fi
+	elif [ $((lost % 30)) -eq 6 ]; then
+		failed=$(cat $sta_failed 2>/dev/null)
+		if [ -z "$failed" ] || [ $(($(uptime_s) - failed)) -ge $sta_retry ]; then
+			iw dev "$sta" scan trigger >/dev/null 2>&1
+			scanned=true
+		fi
 	fi
 done
 
