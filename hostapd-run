@@ -17,8 +17,12 @@
 #
 # The settings of the RpiHotspot page in the GUI (/Settings/RpiHotspot) are read
 # when it starts. The RpiHotspot service (rpihotspot.py) restarts it when the
-# network name, the channel or internet sharing changes, and keeps the fixed
-# addresses file of dnsmasq up to date.
+# network name, the channel, internet sharing or 2.4 GHz only changes, and keeps
+# the fixed addresses file of dnsmasq up to date.
+#
+# With 2.4 GHz only, rpihotspot.py keeps the wifi client connection on 2.4 GHz.
+# While that connection is on 5 GHz (before it moves, or if the network has no
+# 2.4 GHz), the access point isn't started.
 
 pkg=/data/RpiHotspot
 ap=ap0
@@ -178,6 +182,9 @@ if [ -z "$channel" ]; then
 		[1-9]|1[0-3]) ;;
 		*) channel=1 ;;
 	esac
+fi
+if [ "$channel" -gt 14 ] && [ "$(get_setting Only24GHz)" = 1 ]; then
+	retry "2.4 GHz only is on, but the wifi connection is on channel $channel (5 GHz)"
 fi
 if [ "$channel" -gt 14 ]; then
 	hw_mode=a

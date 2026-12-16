@@ -43,9 +43,9 @@ Page {
 		model: root.clients
 
 		delegate: ListNavigation {
-			text: modelData.name || modelData.mac
-			secondaryText: modelData.ip || "--"
-			caption: modelData.fixed ? modelData.mac + " (fixed address)" : modelData.mac
+			// name and MAC address on two lines
+			text: modelData.name ? modelData.name + "\n" + modelData.mac : modelData.mac
+			secondaryText: (modelData.ip || "--") + (modelData.fixed ? " (fixed)" : "")
 			interactive: !modelData.fixed
 			onClicked: Global.pageManager.pushPage("qrc:/RpiHotspot/RpiHotspot_PageAddFixed.qml", {
 				title: "Fixed IP address",

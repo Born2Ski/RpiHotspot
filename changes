@@ -1,3 +1,10 @@
+v1.4:
+	the RpiHotspot pages work with gui-v2 v1.4 (Venus OS v3.90 beta) too: they
+	didn't open there ("Cannot assign to non-existent property caption")
+	2.4 GHz only switch on the RpiHotspot page: limits the wifi client
+	connection of the Pi to 2.4 GHz, so the access point is always on 2.4 GHz
+	status "Waiting for a 2.4 GHz Wi-Fi connection"
+
 v1.3:
 	access point password field on the RpiHotspot page: the password field of
 	gui-v2 v1.3.22 (Settings / Connectivity / Wi-Fi) doesn't save the password

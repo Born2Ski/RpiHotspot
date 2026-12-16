@@ -3,3 +3,4 @@
 {"path":"/Settings/RpiHotspot/Ssid", "default":""}
 {"path":"/Settings/RpiHotspot/Channel", "default":0, "min":0, "max":13}
 {"path":"/Settings/RpiHotspot/InternetSharing", "default":0, "min":0, "max":1}
+{"path":"/Settings/RpiHotspot/Only24GHz", "default":0, "min":0, "max":1}

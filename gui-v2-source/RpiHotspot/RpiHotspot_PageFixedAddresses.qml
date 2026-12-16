@@ -28,7 +28,7 @@ Page {
 			ListNavigation {
 				text: "Add fixed IP address"
 				iconSource: "qrc:/images/icon_plus_32.svg"
-				iconColor: Theme.color_ok
+				iconColor: Theme.color_brand ?? Theme.color_ok // gui-v2 v1.4 ?? v1.3
 				hasSubMenu: false
 				onClicked: Global.pageManager.pushPage("qrc:/RpiHotspot/RpiHotspot_PageAddFixed.qml", {
 					title: text,
@@ -47,11 +47,11 @@ Page {
 		delegate: ListNavigation {
 			readonly property var fields: modelData.split(",").map(field => field.trim())
 
-			text: fields[2] || fields[0]
+			// name and MAC address on two lines
+			text: fields[2] ? fields[2] + "\n" + fields[0] : fields[0]
 			secondaryText: fields[1] || ""
-			caption: fields[2] ? fields[0] : ""
 			iconSource: "qrc:/images/icon_minus_32.svg"
-			iconColor: Theme.color_ok
+			iconColor: Theme.color_brand ?? Theme.color_ok // gui-v2 v1.4 ?? v1.3
 			hasSubMenu: false
 			onClicked: Global.dialogLayer.open(removeDialog, {
 				entry: modelData,

@@ -12,6 +12,7 @@ RpiHotspot) adds:
 - the status of the access point and the devices connected to it
 - fixed IP addresses for chosen devices
 - the network name and channel
+- 2.4 GHz only, for devices that can't use 5 GHz
 - internet sharing: devices on the access point get internet access through
   the Pi's own connection (ethernet or wifi)
 
@@ -26,8 +27,8 @@ Copy this directory to `/data/RpiHotspot` on the Pi and run
 Then set an access point password (8 to 63 characters): with gui-v2 on the
 RpiHotspot page, with gui-v1 in Settings / Wi-Fi. The Pi has no factory wifi
 password, so the access point doesn't start before that. Note that the
-password field of gui-v2 v1.3.22 (Venus OS v3.85) in Settings / Connectivity /
-Wi-Fi doesn't save the password.
+password field of gui-v2 (v1.3.22 in Venus OS v3.85 up to at least v1.4.6 in
+v3.90~19) in Settings / Connectivity / Wi-Fi doesn't save the password.
 
 The network is called `venus-<unique id>`, unless another name is set on the
 RpiHotspot page.
@@ -52,12 +53,16 @@ Logs: `/var/log/hostapd/current` (access point) and
   bytes.
 - **Channel**: Automatic is channel 1. When the Pi is also connected to a wifi
   network, the access point always uses the channel of that network.
+- **2.4 GHz only**: the Pi only connects to wifi networks on 2.4 GHz, so the
+  access point is always on 2.4 GHz. If the Pi is connected on 5 GHz, it
+  reconnects on 2.4 GHz. A network that is only on 5 GHz can't be used, and
+  the access point waits while the Pi is still connected on 5 GHz.
 - **Share internet**: the clients get internet access through the Pi's
   default route. DNS requests are forwarded to the DNS servers of the Pi.
   Connections from outside to the clients are blocked.
 
-Changing the network name, channel or internet sharing restarts the access
-point, so the devices on it reconnect.
+Changing the network name, channel, 2.4 GHz only or internet sharing restarts
+the access point, so the devices on it reconnect.
 
 Phones often use a private (random) MAC address per network. That address
 normally stays the same for this network, so a fixed IP address works, unless
@@ -100,7 +105,11 @@ and internet sharing settings when it starts. Internet sharing adds a NAT
 `rpihotspot.py` publishes the status and the connected devices on D-Bus
 (`com.victronenergy.rpihotspot`), writes the fixed addresses to
 `/run/rpihotspot/fixed-hosts` for dnsmasq and restarts the access point when
-one of the other settings changes.
+one of the other settings changes. For 2.4 GHz only it sets `freq_list` and
+`scan_freq` of the wifi network in wpa_supplicant (with `wpa_cli`) to the
+2.4 GHz channels. connman adds that network again for each connection, so this
+is checked every 5 seconds. Only the running wpa_supplicant is changed, nothing
+is written to its configuration, and switching it off removes the limit.
 
 ## Building the gui-v2 plugin
 
@@ -119,6 +128,8 @@ Qt 6 tools `rcc`, `lupdate` and `lrelease`:
 - Venus OS v3.85 or later (the bundled hostapd is linked against its libraries).
 - The built-in wifi can only use one channel at a time, see Channel above. The
   access point is restarted when the channel of the wifi connection changes.
-- The RpiHotspot page needs gui-v2 (v1.3.22 or later) and is shown on the Pi's
-  own display. gui-v2 UI plugins are still marked experimental by Victron
+  With 2.4 GHz only, a 5 GHz network can't be used: use ethernet or a 2.4 GHz
+  network for the Pi's own connection.
+- The RpiHotspot page needs gui-v2 v1.3.22 or later (made for v1.3.22 and
+  v1.4.6) and is shown on the Pi's own display. gui-v2 UI plugins are still marked experimental by Victron
   Energy, and Remote Console in a browser may not show the page.

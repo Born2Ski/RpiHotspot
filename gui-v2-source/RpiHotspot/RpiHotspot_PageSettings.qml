@@ -7,8 +7,15 @@
 **
 ** The access point password is /Settings/Services/AccessPointPassword, like on
 ** the GX devices. It is set here, since the password field of gui-v2 v1.3.22
-** (Settings / Connectivity / Wi-Fi) doesn't save it. venus-platform restarts
+** to v1.4.6 (Settings / Connectivity / Wi-Fi) doesn't save it. venus-platform restarts
 ** the access point when it changes.
+**
+** 2.4 GHz only: the access point must use the channel of the wifi client
+** connection, so the RpiHotspot service limits that connection to 2.4 GHz.
+**
+** These pages work with gui-v2 v1.3.22 and v1.4. In v1.4 only ListSwitch and
+** ListRadioButtonGroup have a caption, and Global.systemSettings,
+** Global.venusPlatform and Theme.color_ok are gone.
 */
 
 import QtQuick
@@ -17,7 +24,9 @@ import Victron.VenusOS
 Page {
 	id: root
 
-	readonly property string settingsUid: Global.systemSettings.serviceUid + "/Settings/RpiHotspot"
+	readonly property string systemSettingsUid: BackendConnection.serviceUidForType("settings")
+	readonly property string platformUid: BackendConnection.serviceUidForType("platform")
+	readonly property string settingsUid: systemSettingsUid + "/Settings/RpiHotspot"
 	readonly property string serviceUid: BackendConnection.serviceUidForType("rpihotspot")
 	readonly property bool passwordValid: validPassword(apPassword.value || "")
 	readonly property int fixedCount: fixedAddresses.value
@@ -50,11 +59,11 @@ Page {
 
 	VeQuickItem {
 		id: accessPoint
-		uid: Global.venusPlatform.serviceUid + "/Services/AccessPoint/Enabled"
+		uid: root.platformUid + "/Services/AccessPoint/Enabled"
 	}
 	VeQuickItem {
 		id: apPassword
-		uid: Global.systemSettings.serviceUid + "/Settings/Services/AccessPointPassword"
+		uid: root.systemSettingsUid + "/Settings/Services/AccessPointPassword"
 	}
 	VeQuickItem {
 		id: apState
@@ -84,6 +93,14 @@ Page {
 		id: fixedAddresses
 		uid: root.settingsUid + "/FixedAddresses"
 	}
+	VeQuickItem {
+		id: only24
+		uid: root.settingsUid + "/Only24GHz"
+	}
+	VeQuickItem {
+		id: uplinkChannel
+		uid: root.serviceUid + "/UplinkChannel"
+	}
 
 	GradientListView {
 		id: settingsListView
@@ -105,9 +122,8 @@ Page {
 
 			ListTextField {
 				text: "Password"
-				caption: "8 to 63 characters. Devices need it to connect to the access point."
 				dataItem.uid: apPassword.uid
-				placeholderText: "Enter password"
+				placeholderText: "8 to 63 characters"
 				maximumLength: 63
 				writeAccessLevel: VenusOS.User_AccessType_User
 				validateInput: function() {
@@ -128,6 +144,8 @@ Page {
 						return "Off"
 					} else if (apState.value !== 1 && !root.passwordValid) {
 						return "Waiting for a password"
+					} else if (apState.value !== 1 && only24.value === 1 && uplinkChannel.value > 14) {
+						return "Waiting for a 2.4 GHz Wi-Fi connection"
 					} else if (apState.value !== 1) {
 						return "Starting"
 					}
@@ -166,7 +184,6 @@ Page {
 
 			ListTextField {
 				text: "Network name"
-				caption: "Leave empty for the default name."
 				dataItem.uid: root.settingsUid + "/Ssid"
 				placeholderText: defaultSsid.value || ""
 				maximumLength: 32
@@ -199,6 +216,21 @@ Page {
 			}
 
 			ListSwitch {
+				text: "2.4 GHz only"
+				caption: "This device only connects to Wi-Fi networks on 2.4 GHz, so the access point is always on 2.4 GHz. A Wi-Fi network that is only on 5 GHz can't be used."
+				checked: only24.value === 1
+				preferredVisible: only24.valid
+				writeAccessLevel: VenusOS.User_AccessType_User
+				onClicked: {
+					if (checked) {
+						only24.setValue(0)
+					} else {
+						Global.dialogLayer.open(confirmOnly24Dialog)
+					}
+				}
+			}
+
+			ListSwitch {
 				text: "Share internet"
 				caption: uplink.value
 					? "Devices on the access point get internet access through %1.".arg(uplink.value)
@@ -206,6 +238,17 @@ Page {
 				dataItem.uid: root.settingsUid + "/InternetSharing"
 				writeAccessLevel: VenusOS.User_AccessType_User
 			}
+		}
+	}
+
+	Component {
+		id: confirmOnly24Dialog
+
+		ModalWarningDialog {
+			dialogDoneOptions: VenusOS.ModalDialog_DoneOptions_OkAndCancel
+			title: "Use 2.4 GHz only?"
+			description: "If this device is connected to a Wi-Fi network on 5 GHz, it reconnects on 2.4 GHz. If the network isn't available on 2.4 GHz, this device loses its Wi-Fi connection."
+			onAccepted: only24.setValue(1)
 		}
 	}
 

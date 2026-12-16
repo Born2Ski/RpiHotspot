@@ -78,7 +78,6 @@ Page {
 			ListIpAddressField {
 				id: ipField
 
-				caption: "Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 - 172.24.24.254. The other addresses are given to devices without a fixed address."
 				secondaryText: root.freeAddress()
 				writeAccessLevel: VenusOS.User_AccessType_User
 				validateInput: function() {
@@ -97,13 +96,16 @@ Page {
 				saveInput: function() {}
 			}
 
+			PrimaryListLabel {
+				text: "Use 172.24.24.2 - 172.24.24.9 or 172.24.24.201 - 172.24.24.254. The other addresses are given to devices without a fixed address."
+			}
+
 			ListTextField {
 				id: nameField
 
 				text: "Name"
-				caption: "Optional. Letters, digits and '-'."
 				secondaryText: root.name
-				placeholderText: "afterburner"
+				placeholderText: "Optional"
 				maximumLength: 63
 				writeAccessLevel: VenusOS.User_AccessType_User
 				validateInput: function() {
