@@ -1,3 +1,16 @@
+v1.8:
+	the Pi connects to its wifi network again after hotspot only is switched
+	off, also when the first attempt fails: the access point now uses the channel
+	of a known wifi network in range, so the Pi can connect while the access
+	point is on. Before, the access point could keep the Pi from connecting for
+	10 minutes
+	2.4 GHz only: a connection on 5 GHz is moved to 2.4 GHz at once, it could stop
+	the access point for up to 2 minutes
+	the access point doesn't start while that connection is getting its address:
+	that could delay the connection by some minutes
+	the access point waits 20 instead of 60 seconds for that connection, and
+	doesn't stop every 10 minutes anymore when the Pi can't connect
+
 v1.7:
 	the access point could stop working after a search for wifi networks, until
 	it was switched off and on: such a search can hang the wifi chip. Now the

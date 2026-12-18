@@ -15,7 +15,8 @@
 #    of the wifi client connection, if there is one
 #  - drops the wifi client connection when the access point stops, and can't
 #    connect again while the access point is on another channel. So the access
-#    point first waits for that connection, see wait_for_sta
+#    point uses the channel of the network that the client will connect to: then
+#    it can connect at any time, see known_channel and wait_for_sta
 #  - doesn't run dnsmasq for ap0: this script runs it
 #
 # The settings of the RpiHotspot page in the GUI (/Settings/RpiHotspot) are read
@@ -51,9 +52,11 @@ fixed_hosts=/run/rpihotspot/fixed-hosts
 forward_saved=/run/rpihotspot/ip_forward
 # wifi networks set up in the GUI
 connman_dir=/data/var/lib/connman
-# uptime when the access point last made way for that connection
+# channel to use after a restart to move to the channel of a known wifi network
+next_channel=/run/rpihotspot/next_channel
+# uptime when the access point last moved or made way for that connection
 sta_failed=/run/rpihotspot/sta_failed
-# seconds before the access point makes way for that connection again
+# seconds before it does that again
 sta_retry=600
 # exists while devices should be connected: the minutes without any device before
 # the access point is restarted
@@ -141,17 +144,25 @@ sta_is_up() {
 	[ $(($(cat /sys/class/net/$sta/flags) & 1)) = 1 ]
 }
 
+freq_to_channel() {
+	if [ "$1" -eq 2484 ]; then
+		echo 14
+	elif [ "$1" -lt 3000 ]; then
+		echo $((($1 - 2407) / 5))
+	else
+		echo $((($1 - 5000) / 5))
+	fi
+}
+
 # channel of the wifi client connection, empty if not connected
 sta_channel() {
 	freq=$(iw dev "$sta" link 2>/dev/null | awk '$1 == "freq:" { print int($2); exit }')
-	[ -n "$freq" ] || return
-	if [ "$freq" -eq 2484 ]; then
-		echo 14
-	elif [ "$freq" -lt 3000 ]; then
-		echo $(( (freq - 2407) / 5 ))
-	else
-		echo $(( (freq - 5000) / 5 ))
-	fi
+	[ -z "$freq" ] || freq_to_channel "$freq"
+}
+
+# the client connection got its address
+sta_has_address() {
+	ip -4 addr show dev "$sta" scope global 2>/dev/null | grep -q 'inet '
 }
 
 uptime_s() {
@@ -169,18 +180,20 @@ known_networks() {
 	done
 }
 
-# true if one of those networks was seen in the last 30 seconds (with 2.4 GHz
-# only: on 2.4 GHz). iw shows special characters in names as \xNN.
-known_in_range() {
+# Channel of the strongest of those networks that was seen in the last 30 seconds,
+# on 2.4 GHz if there is one, else on 5 GHz (not with 2.4 GHz only). Empty if
+# there is none. iw shows special characters in names as \xNN.
+known_channel() {
 	[ "$(get_setting Only24GHz)" = 1 ] && max=3000 || max=100000
-	iw dev "$sta" scan dump 2>/dev/null | awk -v known="$(known_networks | tr '\n' ' ')" -v max=$max '
+	freq=$(iw dev "$sta" scan dump 2>/dev/null | awk -v known="$(known_networks | tr '\n' ' ')" -v max=$max '
 		BEGIN {
 			for (i = 32; i < 127; i++) hex[sprintf("%c", i)] = sprintf("%02x", i)
 			n = split(known, list, " ")
 			for (i = 1; i <= n; i++) is_known[list[i]] = 1
 		}
-		/^BSS / { age = 999999; freq = 999999 }
-		/^\tfreq: / { freq = $2 + 0 }
+		/^BSS / { age = 999999; freq = 999999; signal = -999 }
+		/^\tfreq: / { freq = int($2) }
+		/^\tsignal: / { signal = $2 + 0 }
 		/^\tlast seen: [0-9]+ ms ago/ { age = $3 + 0 }
 		/^\tSSID: / {
 			name = substr($0, 8)
@@ -194,33 +207,60 @@ known_in_range() {
 					name = substr(name, 2)
 				}
 			}
-			if (age < 30000 && freq < max && (out in is_known)) found = 1
+			if (age >= 30000 || freq >= max || !(out in is_known)) next
+			if (freq < 3000) signal += 1000
+			if (!best || signal > best_signal) { best = freq; best_signal = signal }
 		}
-		END { exit !found }'
+		END { if (best) print best }')
+	[ -z "$freq" ] || freq_to_channel "$freq"
 }
 
-# Waits for the wifi client connection before the access point starts: up to 60
-# seconds if one of its networks is in range, else 20 seconds.
+# Waits for the wifi client connection before the access point starts: 20 seconds,
+# since the first attempt after a restart can fail, and until the connection has an
+# address. Then the access point starts on
+# the channel of the network, so the client can still connect. Only for a network
+# on 5 GHz, where the access point often can't start, it waits up to 60 seconds.
+# Sets channel, empty if there is no network in range.
 wait_for_sta() {
-	[ -z "$(sta_channel)" ] || return
+	channel=$(sta_channel)
+	if [ -n "$channel" ] && [ "$channel" -le 14 ] && sta_has_address; then
+		return
+	fi
 	[ -n "$(known_networks)" ] || return
 	echo "waiting for the wifi client connection"
 	iw dev "$sta" scan trigger >/dev/null 2>&1
 	waited=0
-	while [ -z "$(sta_channel)" ]; do
-		if [ $waited -ge 60 ]; then
-			echo "WARNING: could not connect to a wifi network in range, trying again in $((sta_retry / 60)) minutes"
-			uptime_s >$sta_failed
-			return
-		fi
-		if [ $waited -ge 20 ] && ! known_in_range; then
-			echo "no known wifi network in range"
-			return
+	only24=$(get_setting Only24GHz)
+	while :; do
+		channel=$(sta_channel)
+		if [ "$only24" = 1 ] && [ -n "$channel" ] && [ "$channel" -gt 14 ]; then
+			# rpihotspot.py moves it to 2.4 GHz
+			[ $waited -lt 40 ] || return
+		elif [ -n "$channel" ]; then
+			# Starting the access point interrupts the connection. While it is still
+			# getting its address, connman only tries again after some minutes.
+			if sta_has_address || [ $waited -ge 40 ]; then
+				rm -f $sta_failed
+				return
+			fi
+		elif [ $waited -ge 20 ]; then
+			channel=$(known_channel)
+			if [ -z "$channel" ]; then
+				echo "no known wifi network in range"
+				return
+			elif [ "$channel" -le 14 ]; then
+				echo "not connected yet, using channel $channel of the wifi network in range"
+				return
+			elif [ $waited -ge 60 ]; then
+				echo "WARNING: could not connect to a wifi network on 5 GHz, trying again in $((sta_retry / 60)) minutes"
+				uptime_s >$sta_failed
+				channel=
+				return
+			fi
 		fi
 		pause 2
 		waited=$((waited + 2))
 	done
-	rm -f $sta_failed
 }
 
 # Hotspot only: rpihotspot.py disconnects the wifi client. Until it has, the
@@ -320,18 +360,21 @@ fi
 
 mkdir -p /run/rpihotspot
 
-# the wifi client connection decides the channel, else the channel set in the
-# GUI (0: automatic) or 1
+# the wifi client connection decides the channel, else a known network in range,
+# else the channel set in the GUI (0: automatic) or 1
 hotspot_only=$(get_setting HotspotOnly)
 if [ "$hotspot_only" = 1 ]; then
 	echo "hotspot only: not using other wifi networks"
 	drop_sta
 	ip link set "$sta" down
 	channel=
+elif [ -e $next_channel ]; then
+	channel=$(sta_channel)
+	[ -n "$channel" ] || channel=$(cat $next_channel)
 else
 	wait_for_sta
-	channel=$(sta_channel)
 fi
+rm -f $next_channel
 if [ -z "$channel" ]; then
 	channel=$(get_setting Channel)
 	case "$channel" in
@@ -390,9 +433,9 @@ hostapd_pid=$!
 # Restart when the client connects to a network on another channel.
 #
 # Without a connection for 1 minute, look if one of its networks was found by the
-# searches of connman. The connection probably fails because of the access point
-# then: restart, so that wait_for_sta lets it connect first. At most once per
-# sta_retry. Not with hotspot only: then the access point never makes way.
+# searches of connman. If that is on another channel, restart on that channel, so
+# that the client can connect. For a network on 5 GHz: restart to let the client
+# connect first. At most once per sta_retry. Not with hotspot only.
 lost=0
 alone=$(uptime_s)
 while kill -0 $hostapd_pid 2>/dev/null; do
@@ -426,9 +469,15 @@ while kill -0 $hostapd_pid 2>/dev/null; do
 	if [ -n "$failed" ] && [ $(($(uptime_s) - failed)) -lt $sta_retry ]; then
 		continue
 	fi
-	if known_in_range; then
-		echo "a known wifi network is in range, restarting the access point to connect to it first"
+	known=$(known_channel)
+	if [ -n "$known" ] && [ "$known" != "$channel" ]; then
 		uptime_s >$sta_failed
+		if [ "$known" -le 14 ]; then
+			echo "a known wifi network is in range, moving to its channel $known"
+			echo "$known" >$next_channel
+		else
+			echo "a known wifi network is in range, restarting the access point to connect to it first"
+		fi
 		exit 1
 	fi
 done

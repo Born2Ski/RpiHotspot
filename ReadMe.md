@@ -62,7 +62,8 @@ Logs: `/var/log/hostapd/current` (access point) and
 - **Network name**: empty for the default `venus-<unique id>`, at most 32
   bytes.
 - **Channel**: Automatic is channel 1. When the Pi is also connected to a wifi
-  network, the access point always uses the channel of that network.
+  network, or one of its saved networks is in range on 2.4 GHz, the access point
+  always uses the channel of that network.
 - **2.4 GHz only**: the Pi only connects to wifi networks on 2.4 GHz, so the
   access point is always on 2.4 GHz. If the Pi is connected on 5 GHz, it
   reconnects on 2.4 GHz. A network that is only on 5 GHz can't be used, and
@@ -153,10 +154,12 @@ Qt 6 tools `rcc`, `lupdate` and `lrelease`:
   access point is restarted when the channel of the wifi connection changes.
   Stopping the access point also interrupts the wifi connection of the Pi, and
   the Pi can't connect while the access point is on another channel. So the
-  access point first waits for that connection: up to 60 seconds if a known
-  network is in range, else 20 seconds. When a known network comes in range
-  later, the access point stops for up to 60 seconds to let the Pi connect, at
-  most every 10 minutes. Hotspot only avoids all of this.
+  access point waits up to 20 seconds for that connection when it starts, and
+  then uses the channel of a saved network in range, so that the Pi can still
+  connect. When a saved network comes in range later, the access point moves to
+  its channel (a few seconds, at most every 10 minutes). For a network that is
+  only on 5 GHz it stops for up to 60 seconds instead. Hotspot only avoids all of
+  this.
 - Searching for wifi networks while the access point is on can hang the wifi chip
   of the Pi (seen on a Pi 3B+): all devices lose their connection and can't
   connect again. Venus OS searches every 5 minutes while the Pi isn't connected

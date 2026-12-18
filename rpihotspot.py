@@ -41,7 +41,7 @@ for path in ('/opt/victronenergy/dbus-systemcalc-py/ext/velib_python',
 from vedbus import VeDbusService  # noqa: E402
 from settingsdevice import SettingsDevice  # noqa: E402
 
-VERSION = '1.7'
+VERSION = '1.8'
 
 AP = 'ap0'
 NET = '172.24.24.'
@@ -467,9 +467,10 @@ class RpiHotspot:
             if self.band is not None or only24:
                 log.info('wifi connection on %s: %s', sta, '2.4 GHz only' if only24 else 'all bands')
             self.band = (sta, only24)
-        if not only24:
+        if not only24 or channel <= 14:
+            # not connected or on 2.4 GHz: a next connection on 5 GHz is a new one
             self.reassociated = None
-        elif channel > 14 and (self.reassociated is None
+        elif (self.reassociated is None
                                or time.monotonic() - self.reassociated > REASSOCIATE_INTERVAL):
             log.info('the wifi connection is on channel %d (5 GHz), reconnecting on 2.4 GHz', channel)
             wpa_cli(sta, 'reassociate')
@@ -504,10 +505,16 @@ class RpiHotspot:
             log.warning('could not change the wifi networks: %s', e)
 
     def connman_changed(self, name, value):
-        """a network is connecting: with hotspot only, don't wait for the next
-        update, to keep the interruption of the access point short"""
-        if name == 'State' and value in JOINED_STATES and self.settings['hotspot_only'] == 1:
+        """a network is connecting: with hotspot only or 2.4 GHz only, don't wait
+        for the next update, to keep the interruption of the access point short"""
+        if name != 'State' or value not in JOINED_STATES:
+            return
+        if self.settings['hotspot_only'] == 1:
             self.apply_hotspot_only(find_sta())
+        elif self.settings['only24'] == 1 and self.has_wpa_cli:
+            sta = find_sta()
+            if sta:
+                self.apply_band(sta, sta_channel(sta))
 
     def apply_fixed(self):
         self.fixed = parse_fixed(self.settings['fixed'])
