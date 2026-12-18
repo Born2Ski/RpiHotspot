@@ -42,7 +42,8 @@ Logs: `/var/log/hostapd/current` (access point) and
 - **Access point**: switches it on / off, same as in Settings / Connectivity /
   Wi-Fi.
 - **Hotspot only**: the Pi leaves its wifi network and doesn't connect to any
-  other, also not when one is chosen in Settings / Connectivity / Wi-Fi. The
+  other, also not when one is chosen in Settings / Connectivity / Wi-Fi. This
+  also prevents that the wifi chip hangs, see Limitations. The
   access point starts at once, uses the channel set below and never makes way
   for another network (see Limitations). Without ethernet the Pi then has no
   internet connection (no VRM, no package updates) and can only be reached on
@@ -123,7 +124,8 @@ is written to its configuration, and switching it off removes the limit.
 For hotspot only it switches off `AutoConnect` of the saved networks of the
 built-in wifi in connman and disconnects them. Their names are kept in
 `/data/setupOptions/RpiHotspot/blockedNetworks`, to switch them on again when
-hotspot only or the access point is switched off, or the package is removed. To
+hotspot only or the access point is switched off, or the package is removed.
+`hostapd-run` then also takes the interface of the wifi client down. To
 do that by hand: `/data/RpiHotspot/rpihotspot.py --restore-wifi`
 
 ## Building the gui-v2 plugin
@@ -155,6 +157,13 @@ Qt 6 tools `rcc`, `lupdate` and `lrelease`:
   network is in range, else 20 seconds. When a known network comes in range
   later, the access point stops for up to 60 seconds to let the Pi connect, at
   most every 10 minutes. Hotspot only avoids all of this.
+- Searching for wifi networks while the access point is on can hang the wifi chip
+  of the Pi (seen on a Pi 3B+): all devices lose their connection and can't
+  connect again. Venus OS searches every 5 minutes while the Pi isn't connected
+  to a wifi network. With hotspot only there are no searches. Otherwise, when
+  all devices were gone for 3 minutes the access point is restarted, which makes
+  the chip work again. If no device comes back, that is repeated after 6, 12,
+  ... 60 minutes.
 - On 5 GHz the access point often can't start, depending on the channel. Use
   2.4 GHz only if the Pi's own network is on 5 GHz too.
   With 2.4 GHz only, a 5 GHz network can't be used: use ethernet or a 2.4 GHz

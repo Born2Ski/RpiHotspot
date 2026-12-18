@@ -13,7 +13,8 @@
 # - 2.4 GHz only: limits the wifi client connection to 2.4 GHz, so the access
 #   point, which must use the same channel, is always on 2.4 GHz
 # - hotspot only: keeps the built-in wifi off other networks, so that the access
-#   point never has to make way for them
+#   point never has to make way for them (hostapd-run also takes its interface
+#   down, so that nothing searches for networks)
 #
 # rpihotspot.py --restore-wifi: lets the Pi join its saved wifi networks again,
 # used by setup when the package is removed
@@ -40,7 +41,7 @@ for path in ('/opt/victronenergy/dbus-systemcalc-py/ext/velib_python',
 from vedbus import VeDbusService  # noqa: E402
 from settingsdevice import SettingsDevice  # noqa: E402
 
-VERSION = '1.6'
+VERSION = '1.7'
 
 AP = 'ap0'
 NET = '172.24.24.'
@@ -365,6 +366,12 @@ def restore_networks(bus):
         bus.call_async('net.connman', '/net/connman/service/' + mine[0],
                        'net.connman.Service', 'Connect', '', (), None, None)
         bus.flush()
+    elif not mine:
+        # its interface was down, so connman doesn't know yet what is in range. It
+        # joins a saved network by itself when it is found.
+        sta = find_sta()
+        if sta:
+            run(['iw', 'dev', sta, 'scan', 'trigger'])
 
 
 def ip_key(ip):

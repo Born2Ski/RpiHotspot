@@ -26,6 +26,16 @@
 # With hotspot only, rpihotspot.py keeps the wifi client off other networks. The
 # access point then starts at once, on its own channel, and never makes way.
 #
+# Searching for networks while the access point is on can hang the wifi chip: the
+# driver gives up on the search after 10 seconds, all devices lose their
+# connection and can't connect again, while hostapd keeps running and the chip
+# refuses every other search (error -52). It works again after the access point
+# was stopped. So:
+#  - this script doesn't search while the access point is on, it only looks at the
+#    results of connman, which searches every 5 minutes while not connected
+#  - with hotspot only the wifi client interface is down, so nothing can search
+#  - when all devices are gone, the access point is restarted, see check_devices
+#
 # With 2.4 GHz only, rpihotspot.py keeps the wifi client connection on 2.4 GHz.
 # While that connection is on 5 GHz (before it moves, or if the network has no
 # 2.4 GHz), the access point isn't started.
@@ -41,10 +51,13 @@ fixed_hosts=/run/rpihotspot/fixed-hosts
 forward_saved=/run/rpihotspot/ip_forward
 # wifi networks set up in the GUI
 connman_dir=/data/var/lib/connman
-# uptime when waiting for the wifi client connection failed
+# uptime when the access point last made way for that connection
 sta_failed=/run/rpihotspot/sta_failed
 # seconds before the access point makes way for that connection again
 sta_retry=600
+# exists while devices should be connected: the minutes without any device before
+# the access point is restarted
+lonely=/run/rpihotspot/lonely
 
 hostapd_pid=
 dnsmasq_pid=
@@ -73,6 +86,7 @@ nat_off() {
 
 cleanup() {
 	trap - EXIT
+	trap '' TERM INT HUP
 	for pid in $hostapd_pid $dnsmasq_pid $sleep_pid; do
 		kill $pid 2>/dev/null
 	done
@@ -81,6 +95,14 @@ cleanup() {
 	if [ -e /sys/class/net/$ap ]; then
 		ip addr flush dev $ap
 		ip link set $ap down
+	fi
+	# hotspot only: without access point the Pi needs its wifi client again. Only
+	# search when the access point is switched off, not when it starts again.
+	if [ "$hotspot_only" = 1 ] && ! sta_is_up; then
+		ip link set "$sta" up
+		if [ "$(get_value /Settings/Services/AccessPoint)" = 0 ]; then
+			iw dev "$sta" scan trigger >/dev/null 2>&1
+		fi
 	fi
 }
 
@@ -113,6 +135,10 @@ find_sta() {
 		return 0
 	done
 	return 1
+}
+
+sta_is_up() {
+	[ $(($(cat /sys/class/net/$sta/flags) & 1)) = 1 ]
 }
 
 # channel of the wifi client connection, empty if not connected
@@ -213,6 +239,23 @@ drop_sta() {
 	done
 }
 
+# Restarts the access point when all devices are gone: that also happens when the
+# wifi chip hangs. Nobody notices a restart then. After 3 minutes, and if no
+# device comes back (they are switched off, or away) after 6, 12, ... 60 minutes.
+check_devices() {
+	if iw dev $ap station dump 2>/dev/null | grep -q ^Station; then
+		alone=$(uptime_s)
+		echo 3 >$lonely
+		return
+	fi
+	[ -e $lonely ] || return
+	wait_min=$(cat $lonely)
+	[ $(($(uptime_s) - alone)) -ge $((wait_min * 60)) ] || return
+	echo $((wait_min * 2 < 60 ? wait_min * 2 : 60)) >$lonely
+	echo "no devices for $wait_min minutes, restarting the access point in case the wifi chip hangs"
+	exit 1
+}
+
 # same as hostapd-run of the GX devices: only accept 8 to 63 characters
 get_password() {
 	dbus-send --system --print-reply --dest=com.victronenergy.settings /Settings/Services/AccessPointPassword com.victronenergy.BusItem.GetValue 2>/dev/null |
@@ -220,15 +263,20 @@ get_password() {
 		awk '{ if (gsub(/^\s+variant\s+string\s+"|"$/, "", $0) == 2 && length($0) >= 8 && length($0) <= 63) print$0 }'
 }
 
-# value of a setting of the RpiHotspot page, empty if it doesn't exist
-get_setting() {
-	dbus-send --system --print-reply --dest=com.victronenergy.settings "/Settings/RpiHotspot/$1" com.victronenergy.BusItem.GetValue 2>/dev/null |
+# value of a setting, empty if it doesn't exist
+get_value() {
+	dbus-send --system --print-reply --dest=com.victronenergy.settings "$1" com.victronenergy.BusItem.GetValue 2>/dev/null |
 		awk '/^[ \t]*variant/ {
 			sub(/^[ \t]*variant[ \t]+[a-z0-9]+[ \t]+/, "")
 			if ($0 ~ /^".*"$/) $0 = substr($0, 2, length($0) - 2)
 			print
 			exit
 		}'
+}
+
+# value of a setting of the RpiHotspot page
+get_setting() {
+	get_value "/Settings/RpiHotspot/$1"
 }
 
 sta=$(find_sta) || retry "no built-in wifi (brcmfmac) found"
@@ -278,6 +326,7 @@ hotspot_only=$(get_setting HotspotOnly)
 if [ "$hotspot_only" = 1 ]; then
 	echo "hotspot only: not using other wifi networks"
 	drop_sta
+	ip link set "$sta" down
 	channel=
 else
 	wait_for_sta
@@ -340,13 +389,12 @@ hostapd_pid=$!
 # The access point and the wifi client connection must use the same channel.
 # Restart when the client connects to a network on another channel.
 #
-# Without a connection, look for its networks after 1 minute and then every 5
-# minutes (that briefly interrupts the access point). If one is in range, the
-# connection probably fails because of the access point: restart, so that
-# wait_for_sta lets it connect first. If that fails, not again for sta_retry.
-# Not with hotspot only: then the access point never makes way.
+# Without a connection for 1 minute, look if one of its networks was found by the
+# searches of connman. The connection probably fails because of the access point
+# then: restart, so that wait_for_sta lets it connect first. At most once per
+# sta_retry. Not with hotspot only: then the access point never makes way.
 lost=0
-scanned=false
+alone=$(uptime_s)
 while kill -0 $hostapd_pid 2>/dev/null; do
 	if ! kill -0 $dnsmasq_pid 2>/dev/null; then
 		retry "dnsmasq stopped"
@@ -360,24 +408,28 @@ while kill -0 $hostapd_pid 2>/dev/null; do
 		exit 1
 	fi
 
-	if [ "$hotspot_only" = 1 ] || [ -n "$now" ] || [ -z "$(known_networks)" ]; then
+	check_devices
+
+	if [ "$hotspot_only" = 1 ]; then
+		# connman switches it on when it starts
+		! sta_is_up || ip link set "$sta" down
+		continue
+	fi
+
+	if [ -n "$now" ]; then
 		lost=0
-		scanned=false
 		continue
 	fi
 	lost=$((lost + 1))
-	if $scanned; then
-		scanned=false
-		if known_in_range; then
-			echo "a known wifi network is in range, restarting the access point to connect to it first"
-			exit 1
-		fi
-	elif [ $((lost % 30)) -eq 6 ]; then
-		failed=$(cat $sta_failed 2>/dev/null)
-		if [ -z "$failed" ] || [ $(($(uptime_s) - failed)) -ge $sta_retry ]; then
-			iw dev "$sta" scan trigger >/dev/null 2>&1
-			scanned=true
-		fi
+	[ $lost -ge 6 ] || continue
+	failed=$(cat $sta_failed 2>/dev/null)
+	if [ -n "$failed" ] && [ $(($(uptime_s) - failed)) -lt $sta_retry ]; then
+		continue
+	fi
+	if known_in_range; then
+		echo "a known wifi network is in range, restarting the access point to connect to it first"
+		uptime_s >$sta_failed
+		exit 1
 	fi
 done
 

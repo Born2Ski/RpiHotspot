@@ -1,3 +1,14 @@
+v1.7:
+	the access point could stop working after a search for wifi networks, until
+	it was switched off and on: such a search can hang the wifi chip. Now the
+	package doesn't search for networks anymore while the access point is on
+	(Venus OS still does when the Pi isn't connected), and with hotspot only
+	nothing does
+	the access point is restarted when all devices on it are gone for 3 minutes
+	a known wifi network at the edge of its range restarted the access point
+	every 90 seconds, now at most every 10 minutes
+	an update restarts the access point, so that it uses the new version
+
 v1.6:
 	Hotspot only switch on the RpiHotspot page: the Pi leaves its wifi network
 	and doesn't connect to others, so the access point is never interrupted to

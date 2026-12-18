@@ -119,5 +119,11 @@ if $templateChanged && [ -e /service/venus-platform ]; then
 	svc -t /service/venus-platform
 fi
 
+# a running access point still uses the previous version of hostapd-run
+if [ $scriptAction == 'INSTALL' ] && ! $installFailed && [ -e /service/hostapd ]; then
+	logMessage "restarting the access point"
+	svc -t /service/hostapd
+fi
+
 # installs services/RpiHotspot, an uninstall removes it again
 endScript 'INSTALL_SERVICES'
