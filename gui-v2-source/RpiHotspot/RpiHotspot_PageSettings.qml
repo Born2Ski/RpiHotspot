@@ -13,6 +13,9 @@
 ** 2.4 GHz only: the access point must use the channel of the wifi client
 ** connection, so the RpiHotspot service limits that connection to 2.4 GHz.
 **
+** Hotspot only: the RpiHotspot service keeps the built-in wifi off other
+** networks, so the access point never makes way for them.
+**
 ** These are the pages for gui-v2 v1.4.4 and later, they only use
 ** Victron.GuiPlugins. See ../RpiHotspot_GuiV13 for the older versions.
 */
@@ -102,6 +105,14 @@ PluginPage {
 		onAccepted: only24Switch.dataItem.setValue(1)
 	}
 
+	PluginConfirmationDialog {
+		id: hotspotOnlyDialog
+
+		title: "Use the hotspot only?"
+		description: "This device disconnects from its Wi-Fi network and doesn't connect to other networks. Without Ethernet it has no internet connection, and it can only be reached through the access point, at 172.24.24.1."
+		onAccepted: hotspotOnlySwitch.dataItem.setValue(1)
+	}
+
 	PluginItemListView {
 		PluginListSwitch {
 			id: accessPointSwitch
@@ -118,6 +129,27 @@ PluginPage {
 					offDialog.open()
 				} else {
 					dataItem.setValue(1)
+				}
+			}
+		}
+
+		PluginListSwitch {
+			id: hotspotOnlySwitch
+
+			text: "Hotspot only"
+			caption: checked && (accessPointSwitch.dataItem.value !== 1 || !root.validPassword(root.savedPassword))
+				? "No effect now: the access point must be on and have a password."
+				: "The hotspot stays on. This device doesn't connect to other Wi-Fi networks."
+			dataItem.serviceType: "settings"
+			dataItem.path: "/Settings/RpiHotspot/HotspotOnly"
+			preferredVisible: dataItem.valid
+			writeAccessLevel: PluginAccessLevel.User
+			updateDataOnClick: false
+			onClicked: {
+				if (checked) {
+					dataItem.setValue(0)
+				} else {
+					hotspotOnlyDialog.open()
 				}
 			}
 		}
@@ -155,10 +187,10 @@ PluginPage {
 				} else if (accessPointSwitch.dataItem.value !== 1) {
 					return "Off"
 				} else if (apState.value === 1) {
-					return "On, channel %1".arg(apChannel.value)
+					return (hotspotOnlySwitch.dataItem.value === 1 ? "On, channel %1 (hotspot only)" : "On, channel %1").arg(apChannel.value)
 				} else if (!root.validPassword(root.savedPassword)) {
 					return "Waiting for a password"
-				} else if (only24Switch.dataItem.value === 1 && uplinkChannel.value > 14) {
+				} else if (hotspotOnlySwitch.dataItem.value !== 1 && only24Switch.dataItem.value === 1 && uplinkChannel.value > 14) {
 					return "Waiting for a 2.4 GHz Wi-Fi connection"
 				}
 				return "Starting"

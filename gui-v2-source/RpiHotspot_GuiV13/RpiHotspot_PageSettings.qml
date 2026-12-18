@@ -95,6 +95,10 @@ Page {
 		uid: root.settingsUid + "/Only24GHz"
 	}
 	VeQuickItem {
+		id: hotspotOnly
+		uid: root.settingsUid + "/HotspotOnly"
+	}
+	VeQuickItem {
 		id: uplinkChannel
 		uid: root.serviceUid + "/UplinkChannel"
 	}
@@ -113,6 +117,23 @@ Page {
 						Global.dialogLayer.open(confirmOffDialog)
 					} else {
 						accessPoint.setValue(1)
+					}
+				}
+			}
+
+			ListSwitch {
+				text: "Hotspot only"
+				caption: hotspotOnly.value === 1 && (accessPoint.value !== 1 || !root.passwordValid)
+					? "No effect now: the access point must be on and have a password."
+					: "The hotspot stays on. This device doesn't connect to other Wi-Fi networks."
+				checked: hotspotOnly.value === 1
+				preferredVisible: hotspotOnly.valid
+				writeAccessLevel: VenusOS.User_AccessType_User
+				onClicked: {
+					if (checked) {
+						hotspotOnly.setValue(0)
+					} else {
+						Global.dialogLayer.open(confirmHotspotOnlyDialog)
 					}
 				}
 			}
@@ -142,12 +163,12 @@ Page {
 						return "Off"
 					} else if (apState.value !== 1 && !root.passwordValid) {
 						return "Waiting for a password"
-					} else if (apState.value !== 1 && only24.value === 1 && uplinkChannel.value > 14) {
+					} else if (apState.value !== 1 && hotspotOnly.value !== 1 && only24.value === 1 && uplinkChannel.value > 14) {
 						return "Waiting for a 2.4 GHz Wi-Fi connection"
 					} else if (apState.value !== 1) {
 						return "Starting"
 					}
-					return "On, channel %1".arg(apChannel.value)
+					return (hotspotOnly.value === 1 ? "On, channel %1 (hotspot only)" : "On, channel %1").arg(apChannel.value)
 				}
 			}
 
@@ -248,6 +269,17 @@ Page {
 			title: "Use 2.4 GHz only?"
 			description: "If this device is connected to a Wi-Fi network on 5 GHz, it reconnects on 2.4 GHz. If the network isn't available on 2.4 GHz, this device loses its Wi-Fi connection."
 			onAccepted: only24.setValue(1)
+		}
+	}
+
+	Component {
+		id: confirmHotspotOnlyDialog
+
+		ModalWarningDialog {
+			dialogDoneOptions: VenusOS.ModalDialog_DoneOptions_OkAndCancel
+			title: "Use the hotspot only?"
+			description: "This device disconnects from its Wi-Fi network and doesn't connect to other networks. Without Ethernet it has no internet connection, and it can only be reached through the access point, at 172.24.24.1."
+			onAccepted: hotspotOnly.setValue(1)
 		}
 	}
 

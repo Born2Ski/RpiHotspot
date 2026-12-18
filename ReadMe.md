@@ -13,6 +13,7 @@ RpiHotspot) adds:
 - fixed IP addresses for chosen devices
 - the network name and channel
 - 2.4 GHz only, for devices that can't use 5 GHz
+- hotspot only: the access point is never interrupted for another wifi network
 - internet sharing: devices on the access point get internet access through
   the Pi's own connection (ethernet or wifi)
 
@@ -40,6 +41,14 @@ Logs: `/var/log/hostapd/current` (access point) and
 
 - **Access point**: switches it on / off, same as in Settings / Connectivity /
   Wi-Fi.
+- **Hotspot only**: the Pi leaves its wifi network and doesn't connect to any
+  other, also not when one is chosen in Settings / Connectivity / Wi-Fi. The
+  access point starts at once, uses the channel set below and never makes way
+  for another network (see Limitations). Without ethernet the Pi then has no
+  internet connection (no VRM, no package updates) and can only be reached on
+  the access point, at 172.24.24.1. The networks stay saved: when it is switched
+  off, the Pi connects to them again. It has no effect while the access point is
+  off or has no password, and doesn't apply to a USB wifi adapter.
 - **Password**: the access point password, 8 to 63 characters
   (`/Settings/Services/AccessPointPassword`, like on the GX devices).
 - **Connected devices**: name, IP address and MAC address of each device.
@@ -61,8 +70,8 @@ Logs: `/var/log/hostapd/current` (access point) and
   default route. DNS requests are forwarded to the DNS servers of the Pi.
   Connections from outside to the clients are blocked.
 
-Changing the network name, channel, 2.4 GHz only or internet sharing restarts
-the access point, so the devices on it reconnect.
+Changing the network name, channel, hotspot only, 2.4 GHz only or internet
+sharing restarts the access point, so the devices on it reconnect.
 
 Phones often use a private (random) MAC address per network. That address
 normally stays the same for this network, so a fixed IP address works, unless
@@ -111,6 +120,12 @@ one of the other settings changes. For 2.4 GHz only it sets `freq_list` and
 is checked every 5 seconds. Only the running wpa_supplicant is changed, nothing
 is written to its configuration, and switching it off removes the limit.
 
+For hotspot only it switches off `AutoConnect` of the saved networks of the
+built-in wifi in connman and disconnects them. Their names are kept in
+`/data/setupOptions/RpiHotspot/blockedNetworks`, to switch them on again when
+hotspot only or the access point is switched off, or the package is removed. To
+do that by hand: `/data/RpiHotspot/rpihotspot.py --restore-wifi`
+
 ## Building the gui-v2 plugin
 
 There are two plugins, gui-v2 only loads the one for its own version:
@@ -139,7 +154,7 @@ Qt 6 tools `rcc`, `lupdate` and `lrelease`:
   access point first waits for that connection: up to 60 seconds if a known
   network is in range, else 20 seconds. When a known network comes in range
   later, the access point stops for up to 60 seconds to let the Pi connect, at
-  most every 10 minutes.
+  most every 10 minutes. Hotspot only avoids all of this.
 - On 5 GHz the access point often can't start, depending on the channel. Use
   2.4 GHz only if the Pi's own network is on 5 GHz too.
   With 2.4 GHz only, a 5 GHz network can't be used: use ethernet or a 2.4 GHz

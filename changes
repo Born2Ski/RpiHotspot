@@ -1,3 +1,9 @@
+v1.6:
+	Hotspot only switch on the RpiHotspot page: the Pi leaves its wifi network
+	and doesn't connect to others, so the access point is never interrupted to
+	make way for them. Off by default. The wifi networks stay saved, the Pi uses
+	them again when it is switched off
+
 v1.5:
 	the RpiHotspot page opens with gui-v2 v1.4.4 and later (Venus OS v3.90
 	beta): new pages that use the plugin types of gui-v2 (Victron.GuiPlugins),

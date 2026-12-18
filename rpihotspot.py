@@ -12,6 +12,11 @@
 #   starts)
 # - 2.4 GHz only: limits the wifi client connection to 2.4 GHz, so the access
 #   point, which must use the same channel, is always on 2.4 GHz
+# - hotspot only: keeps the built-in wifi off other networks, so that the access
+#   point never has to make way for them
+#
+# rpihotspot.py --restore-wifi: lets the Pi join its saved wifi networks again,
+# used by setup when the package is removed
 
 import json
 import logging
@@ -35,7 +40,7 @@ for path in ('/opt/victronenergy/dbus-systemcalc-py/ext/velib_python',
 from vedbus import VeDbusService  # noqa: E402
 from settingsdevice import SettingsDevice  # noqa: E402
 
-VERSION = '1.5'
+VERSION = '1.6'
 
 AP = 'ap0'
 NET = '172.24.24.'
@@ -46,6 +51,14 @@ HOSTS_FILE = '/run/rpihotspot/fixed-hosts'
 NET_DIR = '/sys/class/net'
 # fixed addresses file of v1.1, imported once
 OLD_FIXED_FILE = '/data/setupOptions/RpiHotspot/fixedAddresses'
+# only exists while this package is installed, see setup
+TEMPLATE_CONF = '/opt/victronenergy/service-templates/conf/hostapd.conf'
+# factory wifi password, used by hostapd-run if none is set
+WPA_PSK = '/data/venus/wpa-psk'
+# saved networks of connman: <id>/settings
+CONNMAN_DIR = '/data/var/lib/connman'
+# ids of the networks that hotspot only switched off, to switch them on again
+BLOCKED_FILE = '/data/setupOptions/RpiHotspot/blockedNetworks'
 
 SETTINGS = {
     'fixed': ['/Settings/RpiHotspot/FixedAddresses', '', 0, 0],
@@ -53,14 +66,18 @@ SETTINGS = {
     'channel': ['/Settings/RpiHotspot/Channel', 0, 0, 13],
     'sharing': ['/Settings/RpiHotspot/InternetSharing', 0, 0, 1],
     'only24': ['/Settings/RpiHotspot/Only24GHz', 0, 0, 1],
+    'hotspot_only': ['/Settings/RpiHotspot/HotspotOnly', 0, 0, 1],
 }
 # settings that hostapd-run reads when it starts
-RESTART_SETTINGS = ('ssid', 'channel', 'sharing', 'only24')
+RESTART_SETTINGS = ('ssid', 'channel', 'sharing', 'only24', 'hotspot_only')
 
 # 2.4 GHz channels 1 - 13, in MHz
 FREQS_24 = ' '.join(str(2407 + 5 * channel) for channel in range(1, 14))
 # with 2.4 GHz only, how often to ask a wifi connection on 5 GHz to reconnect
 REASSOCIATE_INTERVAL = 120
+
+# states of a connman network that is connected or connecting
+JOINED_STATES = ('association', 'configuration', 'ready', 'online')
 
 MAC_RE = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
 NAME_RE = re.compile(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$', re.IGNORECASE)
@@ -215,6 +232,141 @@ def uplink():
     return ''
 
 
+def get_setting(bus, path):
+    """value of a setting of another service, raises DBusException"""
+    return bus.call_blocking('com.victronenergy.settings', path, 'com.victronenergy.BusItem',
+                             'GetValue', '', (), 5)
+
+
+def wifi_services(bus):
+    """id -> properties of the wifi networks that connman knows now: the ones in
+    range. Raises DBusException."""
+    services = bus.call_blocking('net.connman', '/', 'net.connman.Manager', 'GetServices', '', (), 5)
+    return {str(path).rsplit('/', 1)[1]: props for path, props in services
+            if props.get('Type') == 'wifi'}
+
+
+def connman_call(bus, network, method, signature='', args=()):
+    """calls a method of a connman network, True if that worked"""
+    try:
+        bus.call_blocking('net.connman', '/net/connman/service/' + network,
+                          'net.connman.Service', method, signature, args, 5)
+        return True
+    except dbus.DBusException as e:
+        log.warning('%s of %s failed: %s', method, network, e)
+        return False
+
+
+def set_autoconnect(bus, network, value):
+    return connman_call(bus, network, 'SetProperty', 'sv', ('AutoConnect', dbus.Boolean(value)))
+
+
+def saved_autoconnect(network):
+    """AutoConnect in the settings file of a saved network, None if the network
+    isn't saved (anymore). connman joins a network without that line."""
+    lines = read_file(os.path.join(CONNMAN_DIR, network, 'settings')).splitlines()
+    if 'Favorite=true' not in lines:
+        return None
+    return 'AutoConnect=false' not in lines
+
+
+def save_autoconnect(network, value):
+    """Changes AutoConnect in the settings file of a network. Only for networks
+    that are out of range: connman reads the file when it sees the network again."""
+    path = os.path.join(CONNMAN_DIR, network, 'settings')
+    tmp = path + '.tmp'
+    try:
+        with open(path) as f:
+            lines = [line for line in f.read().splitlines() if not line.startswith('AutoConnect=')]
+        lines.insert(lines.index('Favorite=true'), 'AutoConnect=' + ('true' if value else 'false'))
+        with open(tmp, 'w') as f:
+            os.chmod(tmp, 0o600)  # it contains the wifi password
+            f.write('\n'.join(lines) + '\n')
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError) as e:
+        log.warning('could not change %s: %s', path, e)
+        return False
+
+
+def blocked_networks():
+    return read_file(BLOCKED_FILE).split()
+
+
+def save_blocked(networks):
+    if not networks:
+        if os.path.exists(BLOCKED_FILE):
+            os.remove(BLOCKED_FILE)
+        return
+    os.makedirs(os.path.dirname(BLOCKED_FILE), exist_ok=True)
+    with open(BLOCKED_FILE + '.tmp', 'w') as f:
+        f.write('\n'.join(networks) + '\n')
+    os.replace(BLOCKED_FILE + '.tmp', BLOCKED_FILE)
+
+
+def block_networks(bus, mac):
+    """Hotspot only: the wifi with this MAC address leaves its network, and
+    connman doesn't join the saved networks by itself. They stay saved. Raises
+    DBusException."""
+    prefix = 'wifi_%s_' % mac.replace(':', '').lower()
+    services = {network: props for network, props in wifi_services(bus).items()
+                if network.startswith(prefix)}
+    in_range = [network for network, props in services.items()
+                if props.get('Favorite') and props.get('AutoConnect')]
+    try:
+        saved = os.listdir(CONNMAN_DIR)
+    except OSError:
+        saved = []
+    out_of_range = sorted(network for network in saved
+                          if network.startswith(prefix) and network not in services
+                          and saved_autoconnect(network))
+    # remember them first, they must never stay off when something fails
+    blocked = blocked_networks()
+    new = [network for network in in_range + out_of_range if network not in blocked]
+    if new:
+        save_blocked(blocked + new)
+    for network in in_range:
+        set_autoconnect(bus, network, False)
+    for network in out_of_range:
+        save_autoconnect(network, False)
+    if new:
+        log.info('hotspot only: %d saved wifi networks switched off', len(blocked + new))
+    for network, props in services.items():
+        if props.get('State') in JOINED_STATES:
+            log.info('hotspot only: disconnecting from %s', props.get('Name', network))
+            connman_call(bus, network, 'Disconnect')
+
+
+def restore_networks(bus):
+    """Switches the networks of block_networks on again and connects to one that
+    is in range. Raises DBusException."""
+    blocked = blocked_networks()
+    if not blocked:
+        return
+    services = wifi_services(bus)
+    failed = []
+    for network in blocked:
+        if network in services:
+            props = services[network]
+            if props.get('Favorite') and not props.get('AutoConnect'):
+                if not set_autoconnect(bus, network, True):
+                    failed.append(network)
+        elif saved_autoconnect(network) is False and not save_autoconnect(network, True):
+            failed.append(network)
+    save_blocked(failed)
+    log.info('%d saved wifi networks switched on again', len(blocked) - len(failed))
+
+    # connman doesn't join a network by itself after it was told to disconnect.
+    # It lists the preferred network first. The reply only comes when it is
+    # connected, so don't wait for it.
+    mine = [network for network in services
+            if network in blocked and network not in failed and services[network].get('Favorite')]
+    if mine and not any(services[network].get('State') in JOINED_STATES for network in mine):
+        bus.call_async('net.connman', '/net/connman/service/' + mine[0],
+                       'net.connman.Service', 'Connect', '', (), None, None)
+        bus.flush()
+
+
 def ip_key(ip):
     try:
         return int(ip.rsplit('.', 1)[1])
@@ -225,6 +377,7 @@ def ip_key(ip):
 class RpiHotspot:
     def __init__(self):
         bus = dbus.SystemBus()
+        self.bus = bus
 
         self.service = VeDbusService('com.victronenergy.rpihotspot', bus, register=False)
         self.service.add_path('/Mgmt/ProcessName', __file__)
@@ -257,6 +410,8 @@ class RpiHotspot:
         self.import_old_fixed_file()
         self.apply_fixed()
         self.update()
+        bus.add_signal_receiver(self.connman_changed, signal_name='PropertyChanged',
+                                dbus_interface='net.connman.Service', bus_name='net.connman')
         GLib.timeout_add_seconds(5, self.update)
 
     def import_old_fixed_file(self):
@@ -273,7 +428,7 @@ class RpiHotspot:
         log.info('setting %s changed to "%s"', name, new)
         if name == 'fixed':
             self.apply_fixed()
-        # also applies 2.4 GHz only to the wifi client connection
+        # also applies 2.4 GHz only and hotspot only to the wifi client connection
         self.update()
         if name in RESTART_SETTINGS and os.path.exists(HOSTAPD_SERVICE):
             log.info('restarting the access point')
@@ -313,6 +468,40 @@ class RpiHotspot:
             wpa_cli(sta, 'reassociate')
             self.reassociated = time.monotonic()
 
+    def hotspot_only_active(self):
+        """Hotspot only is on, and the access point can run: without one, the Pi
+        would have no wifi at all. None if that isn't known (yet)."""
+        if self.settings['hotspot_only'] != 1 or not os.path.exists(TEMPLATE_CONF):
+            return False
+        try:
+            if get_setting(self.bus, '/Settings/Services/AccessPoint') != 1:
+                return False
+            password = get_setting(self.bus, '/Settings/Services/AccessPointPassword')
+        except dbus.DBusException as e:
+            log.warning('could not read the access point settings: %s', e)
+            return None
+        # same passwords as hostapd-run
+        return (isinstance(password, str) and 8 <= len(password) <= 63) or bool(read_file(WPA_PSK))
+
+    def apply_hotspot_only(self, sta):
+        """Hotspot only: keeps the built-in wifi off other networks, also when
+        one is chosen in the GUI. Checked on every update: a saved network can
+        come in range, and the access point can be switched on / off."""
+        active = self.hotspot_only_active()
+        try:
+            if active and sta:
+                block_networks(self.bus, read_file(os.path.join(NET_DIR, sta, 'address')))
+            elif active is False:
+                restore_networks(self.bus)
+        except (dbus.DBusException, OSError) as e:
+            log.warning('could not change the wifi networks: %s', e)
+
+    def connman_changed(self, name, value):
+        """a network is connecting: with hotspot only, don't wait for the next
+        update, to keep the interruption of the access point short"""
+        if name == 'State' and value in JOINED_STATES and self.settings['hotspot_only'] == 1:
+            self.apply_hotspot_only(find_sta())
+
     def apply_fixed(self):
         self.fixed = parse_fixed(self.settings['fixed'])
         os.makedirs(os.path.dirname(HOSTS_FILE), exist_ok=True)
@@ -349,6 +538,7 @@ class RpiHotspot:
         self.service['/Uplink'] = uplink()
 
         sta = find_sta()
+        self.apply_hotspot_only(sta)
         channel = sta_channel(sta) if sta else 0
         self.service['/UplinkChannel'] = channel
         if sta and self.has_wpa_cli:
@@ -360,6 +550,9 @@ class RpiHotspot:
 
 def main():
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
+    if sys.argv[1:] == ['--restore-wifi']:
+        restore_networks(dbus.SystemBus())
+        return
     DBusGMainLoop(set_as_default=True)
     RpiHotspot()
     log.info('started')

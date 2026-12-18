@@ -20,8 +20,11 @@
 #
 # The settings of the RpiHotspot page in the GUI (/Settings/RpiHotspot) are read
 # when it starts. The RpiHotspot service (rpihotspot.py) restarts it when the
-# network name, the channel, internet sharing or 2.4 GHz only changes, and keeps
-# the fixed addresses file of dnsmasq up to date.
+# network name, the channel, internet sharing, 2.4 GHz only or hotspot only
+# changes, and keeps the fixed addresses file of dnsmasq up to date.
+#
+# With hotspot only, rpihotspot.py keeps the wifi client off other networks. The
+# access point then starts at once, on its own channel, and never makes way.
 #
 # With 2.4 GHz only, rpihotspot.py keeps the wifi client connection on 2.4 GHz.
 # While that connection is on 5 GHz (before it moves, or if the network has no
@@ -194,6 +197,22 @@ wait_for_sta() {
 	rm -f $sta_failed
 }
 
+# Hotspot only: rpihotspot.py disconnects the wifi client. Until it has, the
+# access point would have to use the channel of that connection.
+drop_sta() {
+	waited=0
+	while [ -n "$(sta_channel)" ]; do
+		if [ $waited -ge 10 ]; then
+			echo "hotspot only: disconnecting the wifi client"
+			iw dev "$sta" disconnect
+			pause 1
+			return
+		fi
+		pause 1
+		waited=$((waited + 1))
+	done
+}
+
 # same as hostapd-run of the GX devices: only accept 8 to 63 characters
 get_password() {
 	dbus-send --system --print-reply --dest=com.victronenergy.settings /Settings/Services/AccessPointPassword com.victronenergy.BusItem.GetValue 2>/dev/null |
@@ -252,11 +271,18 @@ if [ -n "$name" ]; then
 fi
 
 mkdir -p /run/rpihotspot
-wait_for_sta
 
 # the wifi client connection decides the channel, else the channel set in the
 # GUI (0: automatic) or 1
-channel=$(sta_channel)
+hotspot_only=$(get_setting HotspotOnly)
+if [ "$hotspot_only" = 1 ]; then
+	echo "hotspot only: not using other wifi networks"
+	drop_sta
+	channel=
+else
+	wait_for_sta
+	channel=$(sta_channel)
+fi
 if [ -z "$channel" ]; then
 	channel=$(get_setting Channel)
 	case "$channel" in
@@ -318,6 +344,7 @@ hostapd_pid=$!
 # minutes (that briefly interrupts the access point). If one is in range, the
 # connection probably fails because of the access point: restart, so that
 # wait_for_sta lets it connect first. If that fails, not again for sta_retry.
+# Not with hotspot only: then the access point never makes way.
 lost=0
 scanned=false
 while kill -0 $hostapd_pid 2>/dev/null; do
@@ -333,7 +360,7 @@ while kill -0 $hostapd_pid 2>/dev/null; do
 		exit 1
 	fi
 
-	if [ -n "$now" ] || [ -z "$(known_networks)" ]; then
+	if [ "$hotspot_only" = 1 ] || [ -n "$now" ] || [ -z "$(known_networks)" ]; then
 		lost=0
 		scanned=false
 		continue

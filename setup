@@ -28,6 +28,8 @@ templateConf="/opt/victronenergy/service-templates/conf/hostapd.conf"
 svectl="/opt/victronenergy/venus-platform/svectl"
 appDir="/data/apps/available/RpiHotspot"
 appLink="/data/apps/enabled/RpiHotspot"
+# written by rpihotspot.py
+blockedNetworks="/data/setupOptions/RpiHotspot/blockedNetworks"
 
 #### following line incorporates helper resources into this script
 source "/data/SetupHelper/HelperResources/IncludeHelpers"
@@ -97,6 +99,12 @@ if [ $scriptAction == 'UNINSTALL' ] || $installFailed; then
 		rm -f "$templateConf"
 		rm -rf "$templateDir"
 		templateChanged=true
+	fi
+	# hotspot only keeps the Pi off its saved wifi networks: without the access
+	# point it needs them again
+	if [ -e "$blockedNetworks" ]; then
+		logMessage "switching the saved wifi networks on again"
+		"$scriptDir/rpihotspot.py" --restore-wifi || logMessage "WARNING: could not switch on the saved wifi networks"
 	fi
 	if [ -e "$appLink" ] || [ -e "$appDir" ]; then
 		logMessage "removing the gui-v2 plugin"
